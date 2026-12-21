@@ -27,6 +27,10 @@ const els = {
   btnOptionsFooter: $("#btn-options-footer"),
   btnTest: $("#btn-test"),
   btnClearHistory: $("#btn-clear-history"),
+  captureSection: $("#capture-section"),
+  captureUrl: $("#capture-url"),
+  btnCapture: $("#btn-capture"),
+  captureError: $("#capture-error"),
   // In-popup banner untuk upload yang baru saja selesai (workaround
   // untuk OS notification yang sering dinonaktifkan oleh user Windows
   // / Linux). Tidak butuh permission OS — pakai DOM biasa.
@@ -64,6 +68,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   els.btnClearHistory.addEventListener("click", clearHistory)
 
   els.newUploadClose.addEventListener("click", hideNewUploadToast)
+  els.btnCapture.addEventListener("click", captureFromUrl)
+  els.captureUrl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") captureFromUrl()
+  })
 })
 
 /**
@@ -113,6 +121,7 @@ async function render() {
     els.configuredActions.hidden = true
     els.recentSection.hidden = true
     els.statsBlock.hidden = true
+    els.captureSection.hidden = true
     hideNewUploadToast()
     return
   }
@@ -120,6 +129,7 @@ async function render() {
   els.configuredActions.hidden = false
   els.recentSection.hidden = false
   els.statsBlock.hidden = false
+  els.captureSection.hidden = false
 
   // Cek apakah autoArchive off → tampilkan indikator.
   if (!cfg.autoArchive) {
@@ -254,6 +264,42 @@ async function testConnection() {
 async function clearHistory() {
   if (!confirm("Bersihkan semua statistik dan aktivitas terakhir?")) return
   await chrome.runtime.sendMessage({ type: "AP_CLEAR_HISTORY" })
+}
+
+/**
+ * Kirim URL ke background untuk diambil, diklasifikasi, dan diarsipkan.
+ *
+ * Popup tidak menutup sendiri supaya user bisa lihat hasilnya. Status
+ * akhir (berhasil / ditolak) muncul lewat toast overlay di tab dan
+ * notifikasi OS; baris "Aktivitas Terakhir" di popup juga ter-update.
+ */
+async function captureFromUrl() {
+  const url = els.captureUrl.value.trim()
+  els.captureError.hidden = true
+
+  if (!url) {
+    showCaptureError("Masukkan URL terlebih dahulu.")
+    return
+  }
+
+  els.btnCapture.disabled = true
+  els.btnCapture.textContent = "Mengambil…"
+
+  try {
+    await chrome.runtime.sendMessage({ type: "AP_CAPTURE_URL", url })
+    els.captureUrl.value = ""
+    flash("URL dikirim, sedang diproses")
+  } catch (err) {
+    showCaptureError(err.message || "Gagal mengirim URL.")
+  } finally {
+    els.btnCapture.disabled = false
+    els.btnCapture.textContent = "Arsipkan"
+  }
+}
+
+function showCaptureError(message) {
+  els.captureError.textContent = message
+  els.captureError.hidden = false
 }
 
 /**

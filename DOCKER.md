@@ -64,6 +64,7 @@ Yang WAJIB diisi sebelum `up`:
 | `DATABASE_URL_SYNC` | `postgresql://user:pwd@db:5432/arsip` | Dipakai Alembic (sync). |
 | `MINIO_*` | endpoint, access/secret key, bucket | Storage object untuk file terkompresi. |
 | `CORS_ORIGINS` | `http://localhost:3008` | Harus memuat origin FE yang dipakai user. |
+| `FRONTEND_URL` | `http://localhost:3008` | Origin FE untuk validasi redirect SSO. Harus ada juga di `CORS_ORIGINS`. |
 
 Yang boleh dibiarkan default (untuk coba-coba lokal):
 
@@ -370,7 +371,66 @@ frontend hilang.
 
 ---
 
-## 12. Catatan produksi
+## 12. Login SSO (OIDC)
+
+Arsip Pintar mendukung login **email + password** (selalu ada) dan
+**tombol SSO** (opsional, memakai OIDC Authorization Code + PKCE).
+
+### 12.1. Konfigurasi
+
+Ada dua lapis konfigurasi:
+
+| Lapis | Sumber | Diubah lewat |
+|---|---|---|
+| Baseline | Environment variable `SSO_*` | edit `.env.docker` + restart |
+| Override | File JSON `arsip-config:/app/config/sso_config.json` | UI admin `/admin/sso` |
+
+Nilai efektif = **override file menang** atas env. Override disimpan di
+volume `arsip-config` jadi tetap ada setelah `docker compose down`.
+
+### 12.2. Environment variable
+
+```bash
+SSO_ENABLED=true
+SSO_CLIENT_ID=<client-id-provider>
+SSO_CLIENT_SECRET=<client-secret-provider>
+SSO_AUTHORIZE_URL=https://provider.example.com/authorize
+SSO_TOKEN_URL=https://provider.example.com/token
+SSO_USERINFO_URL=https://provider.example.com/userinfo
+# Harus sama persis dengan callback yang didaftarkan di provider:
+SSO_REDIRECT_URI=https://arsippintar.sinflab.my.id/api/auth/sso/callback
+SSO_SCOPES=openid email profile
+# Domain yang boleh auto-register. Kosong = semua domain diterima.
+SSO_ALLOWED_DOMAINS=
+SSO_BUTTON_LABEL=Login dengan SSO
+SSO_AUTO_REGISTER=true
+```
+
+> `SSO_REDIRECT_URI` adalah callback **backend** (`/api/auth/sso/callback`),
+> bukan halaman frontend. Daftarkan URL itu di provider SSO.
+
+### 12.3. Lewat UI admin
+
+1. Login sebagai admin → menu **SSO Settings** (atau `/admin/sso`).
+2. Isi Client ID / Secret / endpoint provider, aktifkan **Enabled**.
+3. Simpan. Tombol SSO langsung muncul di halaman login dan halaman daftar
+   tanpa restart.
+
+Menu **Reset ke env** menghapus file override sehingga konfigurasi kembali
+ke nilai environment variable.
+
+### 12.4. Auto-register & password
+
+User yang login lewat SSO dan belum punya akun lokal dibuat otomatis dengan
+kuota default. Password-nya acak dan tidak pernah ditampilkan — login
+email/password tetap bisa dipakai setelah admin mengatur password lewat
+panel `/admin/users` → Reset Password.
+
+Kalau **Auto-register** dimatikan, email yang belum punya akun lokal akan
+ditolak (403). Buat dulu user-nya di `/admin/users`, atau nyalakan lagi
+auto-register.
+
+## 13. Catatan produksi
 
 1. **HTTPS termination** — compose ini serve HTTP. Untuk prod, taruh
    Cloudflare / nginx-proxy di depan dan propagasi `X-Forwarded-Proto`

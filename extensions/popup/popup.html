@@ -61,6 +61,32 @@
         </button>
       </section>
 
+      <section class="ap-section" id="capture-section" hidden>
+        <div class="ap-section-head">
+          <h2 class="ap-section-title">Arsipkan dari URL</h2>
+        </div>
+        <p class="ap-hint">
+          Tempel link PDF atau gambar. Bisa juga klik-kanan link di
+          halaman → “Simpan ke Arsip Pintar”, atau ketik “arsip &lt;url&gt;”
+          di address bar.
+        </p>
+        <div class="ap-capture">
+          <input
+            class="ap-input"
+            id="capture-url"
+            type="url"
+            inputmode="url"
+            placeholder="https://…/dokumen.pdf"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button class="ap-btn ap-btn--primary" id="btn-capture" type="button">
+            Arsipkan
+          </button>
+        </div>
+        <p class="ap-hint ap-hint--error" id="capture-error" hidden></p>
+      </section>
+
       <section class="ap-section" id="configured-actions" hidden>
         <div class="ap-row">
           <label class="ap-toggle">

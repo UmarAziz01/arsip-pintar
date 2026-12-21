@@ -99,3 +99,8 @@ models/
 *.onnx
 *.onnx.data
 venv/
+
+# ==========================================
+# 8. Konfigurasi runtime SSO (diisi admin lewat UI /admin/sso)
+# ==========================================
+backend/config/sso_config.json

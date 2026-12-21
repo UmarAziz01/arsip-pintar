@@ -37,7 +37,7 @@ async def test_send_otp_email_starttls_dan_konten(mocker, setup_smtp_settings):
     assert isinstance(msg, EmailMessage)
     assert msg["From"] == "Admin Arsip <noreply@arsip.id>"
     assert msg["To"] == "mahasiswa@kampus.ac.id"
-    assert msg["Subject"] == "[Arsip Pintar] Kode Verifikasi OTP - Aktivasi Akun"
+    assert msg["Subject"] == "Kode OTP Aktivasi Akun - Arsip Pintar"
 
     # Verifikasi isi HTML mengandung OTP & purpose default
     html_part = msg.get_body(preferencelist=("html",))
@@ -71,7 +71,7 @@ async def test_send_otp_email_ssl_tls_dan_custom_purpose(mocker, setup_smtp_sett
 
     args, kwargs = mock_send.call_args
     msg: EmailMessage = args[0]
-    assert msg["Subject"] == "[Arsip Pintar] Kode Verifikasi OTP - Reset Password"
+    assert msg["Subject"] == "Kode OTP Reset Password - Arsip Pintar"
     assert "Reset Password" in msg.get_body(preferencelist=("html",)).get_content()
 
     # Verifikasi parameter koneksi SSL (SMTP_SECURE=True)

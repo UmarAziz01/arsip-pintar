@@ -117,3 +117,49 @@ class ModelFileInfo(BaseModel):
 class ModelStatusOut(BaseModel):
     files: List[ModelFileInfo]
     session_loaded: bool
+
+
+# ── SSO / OIDC ─────────────────────────────────────────────────────────
+class SsoConfigOut(BaseModel):
+    """Konfigurasi SSO efektif + provenance tiap field."""
+
+    enabled: bool
+    ready: bool
+    client_id: str
+    client_secret_set: bool
+    client_secret_masked: str
+    authorize_url: str
+    token_url: str
+    userinfo_url: str
+    redirect_uri: str
+    scopes: str
+    allowed_domains: List[str]
+    button_label: str
+    auto_register: bool
+    # Field mana yang di-override oleh file JSON (bukan env).
+    overridden_fields: List[str]
+    # Lokasi file override di disk.
+    config_file: str
+    # Ada override file sama sekali?
+    has_file_override: bool
+
+
+class SsoConfigUpdateIn(BaseModel):
+    """Partial update konfigurasi SSO.
+
+    Field yang tidak dikirim (atau dikirim ``None``) tidak berubah. Untuk
+    ``client_secret``, ``None`` berarti "jangan diubah" sedangkan string
+    kosong berarti "hapus secret".
+    """
+
+    enabled: Optional[bool] = None
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = None
+    authorize_url: Optional[str] = None
+    token_url: Optional[str] = None
+    userinfo_url: Optional[str] = None
+    redirect_uri: Optional[str] = None
+    scopes: Optional[str] = None
+    allowed_domains: Optional[List[str]] = None
+    button_label: Optional[str] = None
+    auto_register: Optional[bool] = None

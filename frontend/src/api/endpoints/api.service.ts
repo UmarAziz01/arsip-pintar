@@ -265,6 +265,56 @@ export interface ModelStatusOut {
   session_loaded: boolean
 }
 
+// ---- SSO ----
+export interface SsoStatus {
+  enabled: boolean
+  ready: boolean
+  button_label: string
+  provider_hint: string
+}
+
+export interface SsoExchangeResult {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number
+  created: boolean
+  email: string | null
+}
+
+export interface SsoConfig {
+  enabled: boolean
+  ready: boolean
+  client_id: string
+  client_secret_set: boolean
+  client_secret_masked: string
+  authorize_url: string
+  token_url: string
+  userinfo_url: string
+  redirect_uri: string
+  scopes: string
+  allowed_domains: string[]
+  button_label: string
+  auto_register: boolean
+  overridden_fields: string[]
+  config_file: string
+  has_file_override: boolean
+}
+
+export interface SsoConfigUpdate {
+  enabled?: boolean
+  client_id?: string
+  client_secret?: string
+  authorize_url?: string
+  token_url?: string
+  userinfo_url?: string
+  redirect_uri?: string
+  scopes?: string
+  allowed_domains?: string[]
+  button_label?: string
+  auto_register?: boolean
+}
+
 // ======================================================================
 // HELPERS
 // ======================================================================
@@ -342,6 +392,28 @@ export const apiService = {
     new_password: string
   }): Promise<void> {
     await api.post(BACKEND_CONFIG.paths.auth.changePassword, payload)
+  },
+
+  // ----- SSO ------------------------------------------------------------
+
+  /** Status SSO publik — menentukan apakah tombol SSO ditampilkan. */
+  async getSsoStatus(): Promise<SsoStatus> {
+    const { data } = await authApi.get<SsoStatus>(BACKEND_CONFIG.paths.auth.ssoStatus)
+    return data
+  },
+
+  /**
+   * Tukar kode sekali-pakai dari callback SSO menjadi token JWT.
+   * Token langsung disimpan ke cookie, lalu `getMe()` untuk ambil profil.
+   */
+  async exchangeSsoCode(code: string): Promise<LoginResult> {
+    const { data } = await authApi.post<SsoExchangeResult>(
+      BACKEND_CONFIG.paths.auth.ssoExchange,
+      { code },
+    )
+    persistTokens(data)
+    const user = await this.getMe()
+    return { user, tokens: data }
   },
 
   // ----- API KEYS ------------------------------------------------------
@@ -650,6 +722,24 @@ export const apiService = {
       onUploadProgress: options?.onUploadProgress,
       timeout: 30 * 60 * 1000,
     })
+    return data
+  },
+
+  /** Konfigurasi SSO efektif (env baseline + override file JSON). */
+  async getSsoConfig(): Promise<SsoConfig> {
+    const { data } = await api.get<SsoConfig>(BACKEND_CONFIG.paths.admin.ssoConfig)
+    return data
+  },
+
+  /** Simpan override konfigurasi SSO. Field tidak dikirim tidak berubah. */
+  async updateSsoConfig(payload: SsoConfigUpdate): Promise<SsoConfig> {
+    const { data } = await api.patch<SsoConfig>(BACKEND_CONFIG.paths.admin.ssoConfig, payload)
+    return data
+  },
+
+  /** Hapus override file — konfigurasi kembali ke nilai environment variable. */
+  async resetSsoConfig(): Promise<SsoConfig> {
+    const { data } = await api.delete<SsoConfig>(BACKEND_CONFIG.paths.admin.ssoConfig)
     return data
   },
 }

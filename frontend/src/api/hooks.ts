@@ -39,6 +39,9 @@ import {
   type AdminApiKeyCreated,
   type AdminPasswordResetOut,
   type ModelStatusOut,
+  type SsoConfig,
+  type SsoConfigUpdate,
+  type SsoStatus,
 } from "./endpoints/api.service"
 
 // ======================================================================
@@ -47,6 +50,7 @@ import {
 
 export const qkAuth = {
   me: ["auth", "me"] as const,
+  ssoStatus: ["auth", "sso-status"] as const,
 }
 
 export const qkApiKeys = {
@@ -81,6 +85,7 @@ export const qkAdmin = {
   apiKeys: (params?: { search?: string; user_id?: string }) =>
     ["admin", "api-keys", params ?? {}] as const,
   modelStatus: ["admin", "model-status"] as const,
+  ssoConfig: ["admin", "sso-config"] as const,
 }
 
 // ======================================================================
@@ -150,6 +155,35 @@ export function useChangePassword() {
   return useMutation({
     mutationFn: (payload: { current_password: string; new_password: string }) =>
       apiService.changePassword(payload),
+  })
+}
+
+// ======================================================================
+// SSO (OIDC)
+// ======================================================================
+
+/** Status SSO publik — dipakai LoginPage untuk menampilkan tombol SSO. */
+export function useSsoStatus() {
+  return useQuery<SsoStatus>({
+    queryKey: qkAuth.ssoStatus,
+    queryFn: () => apiService.getSsoStatus(),
+    // Status jarang berubah; tapi tetap di-refetch saat FE dibuka agar
+    // admin yang baru mengaktifkan SSO langsung terlihat.
+    staleTime: 60_000,
+    retry: false,
+  })
+}
+
+/** Tukar kode SSO (dari callback) jadi sesi login. */
+export function useSsoExchange() {
+  const qc = useQueryClient()
+  const { setCurrentUser } = useAuthStore()
+  return useMutation({
+    mutationFn: (code: string) => apiService.exchangeSsoCode(code),
+    onSuccess: ({ user }) => {
+      setCurrentUser(user)
+      qc.setQueryData(qkAuth.me, { user })
+    },
   })
 }
 
@@ -546,6 +580,40 @@ export function useUploadModel() {
       apiService.uploadModel(files, { onUploadProgress }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qkAdmin.modelStatus })
+    },
+  })
+}
+
+// ======================================================================
+// ADMIN — KONFIGURASI SSO
+// ======================================================================
+
+export function useAdminSsoConfig() {
+  return useQuery<SsoConfig>({
+    queryKey: qkAdmin.ssoConfig,
+    queryFn: () => apiService.getSsoConfig(),
+    staleTime: 30_000,
+  })
+}
+
+export function useUpdateAdminSsoConfig() {
+  const qc = useQueryClient()
+  return useMutation<SsoConfig, Error, SsoConfigUpdate>({
+    mutationFn: (payload: SsoConfigUpdate) => apiService.updateSsoConfig(payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qkAdmin.ssoConfig })
+      qc.invalidateQueries({ queryKey: qkAuth.ssoStatus })
+    },
+  })
+}
+
+export function useResetAdminSsoConfig() {
+  const qc = useQueryClient()
+  return useMutation<SsoConfig, Error, void>({
+    mutationFn: () => apiService.resetSsoConfig(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qkAdmin.ssoConfig })
+      qc.invalidateQueries({ queryKey: qkAuth.ssoStatus })
     },
   })
 }

@@ -40,6 +40,15 @@ from app.core.security import (
     generate_api_key,
     hash_password,
 )
+from app.core.sso import (
+    OVERRIDE_KEYS,
+    config_path as sso_config_path,
+    get_sso_config,
+    mask_secret,
+    read_overrides as sso_read_overrides,
+    reset_sso_overrides,
+    save_sso_overrides,
+)
 from app.modules.admin import crud as admin_crud
 from app.modules.admin.schemas import (
     ApiKeyAdminOut,
@@ -48,6 +57,8 @@ from app.modules.admin.schemas import (
     ModelStatusOut,
     PasswordResetOut,
     QuotaUpdateIn,
+    SsoConfigOut,
+    SsoConfigUpdateIn,
     StatusDistribution,
     StorageOverview,
     UserDetail,
@@ -484,3 +495,82 @@ async def upload_model_endpoint(
     _clf.reset_session()
 
     return {"ok": True, "files": results}
+
+
+# ── SSO / OIDC ─────────────────────────────────────────────────────────
+def _sso_config_payload() -> SsoConfigOut:
+    """Konfigurasi SSO efektif + daftar field yang di-override file JSON."""
+    cfg = get_sso_config()
+    overrides = sso_read_overrides()
+    return SsoConfigOut(
+        enabled=cfg.enabled,
+        ready=cfg.is_ready,
+        client_id=cfg.client_id,
+        client_secret_set=bool(cfg.client_secret),
+        client_secret_masked=mask_secret(cfg.client_secret),
+        authorize_url=cfg.authorize_url,
+        token_url=cfg.token_url,
+        userinfo_url=cfg.userinfo_url,
+        redirect_uri=cfg.redirect_uri,
+        scopes=cfg.scopes,
+        allowed_domains=list(cfg.allowed_domains),
+        button_label=cfg.button_label,
+        auto_register=cfg.auto_register,
+        overridden_fields=sorted(overrides.keys()),
+        config_file=str(sso_config_path()),
+        has_file_override=bool(overrides),
+    )
+
+
+@router.get("/sso/config", response_model=SsoConfigOut)
+async def get_sso_config_endpoint(
+    _admin: CurrentUser = Depends(require_admin),
+):
+    """Konfigurasi SSO efektif (env + override file JSON)."""
+    return _sso_config_payload()
+
+
+@router.patch("/sso/config", response_model=SsoConfigOut)
+async def update_sso_config_endpoint(
+    payload: SsoConfigUpdateIn,
+    _admin: CurrentUser = Depends(require_admin),
+):
+    """Ubah konfigurasi SSO — disimpan sebagai override di file JSON.
+
+    Nilai env tidak diubah; file JSON yang dipakai sebagai lapisan override.
+    Field yang tidak dikirim tidak berubah.
+    """
+    patch = payload.model_dump(exclude_unset=True)
+    if not patch:
+        return _sso_config_payload()
+
+    # ``client_secret`` tidak pernah dikembalikan apa adanya (hanya masked),
+    # jadi string kosong berarti admin sengaja menghapus secret.
+    overrides = dict(sso_read_overrides())
+    for key, value in patch.items():
+        if key not in OVERRIDE_KEYS:
+            continue
+        if value is None:
+            continue
+        if key == "allowed_domains" and isinstance(value, list):
+            value = [str(v).strip().lower().lstrip("@") for v in value if str(v).strip()]
+        overrides[key] = value
+
+    try:
+        save_sso_overrides(overrides)
+    except OSError as exc:
+        logger.exception("Gagal menulis konfigurasi SSO")
+        raise HTTPException(500, f"Gagal menyimpan konfigurasi SSO: {exc}")
+
+    logger.info("Admin memperbarui konfigurasi SSO (field: %s).", ", ".join(sorted(patch)))
+    return _sso_config_payload()
+
+
+@router.delete("/sso/config", response_model=SsoConfigOut)
+async def reset_sso_config_endpoint(
+    _admin: CurrentUser = Depends(require_admin),
+):
+    """Hapus override file — konfigurasi kembali ke nilai environment variable."""
+    reset_sso_overrides()
+    logger.info("Admin mereset konfigurasi SSO ke nilai env.")
+    return _sso_config_payload()

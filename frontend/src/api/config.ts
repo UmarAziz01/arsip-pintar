@@ -77,6 +77,13 @@ export const BACKEND_CONFIG = {
       apiKeys: "/auth/api-keys",
       apiKeyItem: (id: number | string) => `/auth/api-keys/${id}`,
       changePassword: "/auth/change-password",
+      // SSO (OIDC Authorization Code + PKCE).
+      // `ssoStart` dipakai sebagai top-level navigation (window.location),
+      // bukan XHR, supaya cookie state bisa dibuat tanpa masalah CORS.
+      ssoStatus: "/auth/sso/status",
+      ssoStart: "/auth/sso/start",
+      ssoCallback: "/auth/sso/callback",
+      ssoExchange: "/auth/sso/exchange",
     },
     labels: "/labels",
     tags: "/tags",
@@ -119,6 +126,8 @@ export const BACKEND_CONFIG = {
       // Model files
       modelsStatus: "/admin/models/status",
       modelsUpload: "/admin/models/onnx",
+      // Konfigurasi SSO (env baseline + override file JSON)
+      ssoConfig: "/admin/sso/config",
     },
   },
 } as const

@@ -2,15 +2,18 @@ import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { AxiosError } from "axios"
+import { LogIn } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/Spinner"
 import { PasswordInput } from "@/components/auth/PasswordInput"
-import { useRegister } from "@/api/hooks"
+import { useRegister, useSsoStatus } from "@/api/hooks"
 import { useAuthLayoutMeta } from "@/components/layouts/AuthLayoutContext"
+import { buildSsoStartUrl } from "@/lib/sso"
 
 const registerSchema = z.object({
   nama: z.string().min(2, "Nama minimal 2 karakter").max(150, "Maksimal 150 karakter"),
@@ -30,6 +33,16 @@ export default function RegisterPage() {
   const navigate = useNavigate()
   const registerMut = useRegister()
   const [serverError, setServerError] = useState<string | null>(null)
+
+  // Status SSO — menentukan apakah tombol SSO ditampilkan.
+  const ssoQ = useSsoStatus()
+  const ssoReady = Boolean(ssoQ.data?.enabled && ssoQ.data?.ready)
+
+  // Backend mengarahkan balik ke sini dengan pesan error kalau alur SSO
+  // gagal (domain ditolak, provider menolak, dll).
+  const [searchParams] = useSearchParams()
+  const ssoError = searchParams.get("sso_error")
+  const displayedError = ssoError ?? serverError
 
   const {
     register,
@@ -126,9 +139,9 @@ export default function RegisterPage() {
           )}
         </div>
 
-        {serverError && (
+        {displayedError && (
           <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
-            {serverError}
+            {displayedError}
           </div>
         )}
 
@@ -143,6 +156,28 @@ export default function RegisterPage() {
           )}
         </Button>
       </form>
+
+      {ssoReady && (
+        <>
+          <div className="my-4 flex items-center gap-3">
+            <Separator className="flex-1" />
+            <span className="text-xs uppercase tracking-wider text-muted-foreground">atau</span>
+            <Separator className="flex-1" />
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            onClick={() => {
+              window.location.href = buildSsoStartUrl()
+            }}
+          >
+            <LogIn className="mr-2 h-4 w-4" />
+            {ssoQ.data?.button_label || "Login dengan SSO"}
+          </Button>
+        </>
+      )}
 
       <p className="mt-4 text-center text-sm text-muted-foreground">
         Sudah punya akun?{" "}

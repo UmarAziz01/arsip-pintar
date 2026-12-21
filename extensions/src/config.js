@@ -46,6 +46,35 @@ export const MIME_FALLBACK_TO_EXTENSION = [
   null,
 ]
 
+// MIME eksplisit untuk installer/executable/arsip. Ini dikunci (bukan
+// "fallback ke ekstensi") karena jelas-jelas bukan dokumen —
+// extension .exe pun akan ditolak, dan file-nya tidak pernah dibaca.
+export const BLOCKED_MIMES = [
+  "application/x-msdownload",
+  "application/x-msdos-program",
+  "application/x-msi",
+  "application/x-ms-installer",
+  "application/vnd.microsoft.portable-executable",
+  "application/vnd.android.package-archive",
+  "application/x-apple-diskimage",
+  "application/vnd.debian.binary-package",
+  "application/x-rpm",
+  "application/java-archive",
+  "application/x-sh",
+  "application/x-shellscript",
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/x-rar-compressed",
+  "application/vnd.rar",
+  "application/x-7z-compressed",
+  "application/x-tar",
+  "application/gzip",
+  "application/x-bzip2",
+  "application/x-xz",
+  "application/x-cab",
+  "application/x-iso9660-image",
+]
+
 // Ekstensi file yang boleh di-archive ketika Content-Type dari server
 // tidak akurat (mis. server kirim application/octet-stream untuk PDF).
 export const ALLOWED_EXTENSIONS = [
@@ -58,6 +87,45 @@ export const ALLOWED_EXTENSIONS = [
   ".bmp",
   ".tiff",
 ]
+
+// Ekstensi file yang TIDAK boleh di-archive. Repo ini hanya menangani
+// dokumen akademik (PDF/gambar) — installer, executable, dan arsip bukan
+// target.
+//
+// PENTING: file dengan ekstensi ini di-skip SEBELUM fetch, jadi isinya
+// tidak pernah dibaca ke memori extension maupun dikirim ke server.
+// Ini lebih ketat daripada `isAllowedFile` (yang baru menolak setelah
+// file terunduh).
+export const BLOCKED_EXTENSIONS = [
+  // Windows
+  ".exe", ".msi", ".msix", ".msu", ".msp", ".mst",
+  ".bat", ".cmd", ".scr", ".com", ".cpl", ".dll", ".sys",
+  // Android / mobile
+  ".apk", ".aab", ".ipa",
+  // macOS / Linux
+  ".dmg", ".pkg", ".deb", ".rpm", ".appimage", ".snap", ".flatpak",
+  ".app", ".run", ".sh", ".bash", ".zsh", ".ps1", ".vbs", ".jar", ".war",
+  // Arsip / image disk
+  ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab",
+  ".iso", ".img",
+]
+
+/**
+ * Cek apakah nama file / URL menunjuk ke tipe yang diblokir.
+ *
+ * Parameter boleh berupa filename ("setup.exe") atau URL penuh
+ * ("https://host/path/setup.exe?token=abc") — query string dan
+ * fragment diabaikan supaya tidak salah tebak.
+ */
+export function isBlockedExtension(nameOrUrl) {
+  if (!nameOrUrl) return false
+  const source = String(nameOrUrl).toLowerCase().split("?")[0].split("#")[0]
+  const base = source.split(/[\\/]/).pop() || ""
+  for (const ext of BLOCKED_EXTENSIONS) {
+    if (base.endsWith(ext)) return true
+  }
+  return false
+}
 
 // Pola URL yang selalu di-skip, walaupun MIME/ekstensi lolos:
 // - chrome:// / about: / extension internal
@@ -140,6 +208,12 @@ export function shouldSkipUrl(rawUrl, backendBaseUrl = DEFAULT_BACKEND_BASE_URL,
 export function isAllowedFile({ mimeType, filename, url }) {
   const m = (mimeType || "").toLowerCase().trim()
 
+  // 0. Installer/executable/arsip → tolak. Dicek lebih dulu karena
+  //    file semacam ini tidak boleh dibaca sama sekali, bukan sekadar
+  //    "tidak termasuk whitelist".
+  if (BLOCKED_MIMES.includes(m)) return false
+  if (isBlockedExtension(filename) || isBlockedExtension(url)) return false
+
   // 1. MIME eksplisit di whitelist → langsung accept.
   if (m && !MIME_FALLBACK_TO_EXTENSION.includes(m)) {
     for (const prefix of ALLOWED_MIME_PREFIXES) {
@@ -157,4 +231,98 @@ export function isAllowedFile({ mimeType, filename, url }) {
   }
 
   return false
+}
+
+// ── Helpers parsing nama file & URL ───────────────────────────────────────
+
+/**
+ * Parse filename dari Content-Disposition header.
+ * Support format RFC 6266:
+ *   attachment; filename="KRS Genap 2024.pdf"
+ *   attachment; filename=KRS.pdf
+ *   attachment; filename*=UTF-8''KRS%20Genap%202024.pdf
+ * Return string nama file, atau null kalau tidak ada.
+ */
+export function parseFilenameFromContentDisposition(header) {
+  if (!header) return null
+
+  // filename*= (RFC 5987 encoded) — prioritas tertinggi.
+  const star = header.match(/filename\*\s*=\s*([^;]+)/i)
+  if (star) {
+    const raw = star[1].trim().replace(/^["']|["']$/g, "")
+    // Format: charset'lang'value (mis. UTF-8''KRS%20Genap.pdf)
+    const parts = raw.split("'")
+    const encoded = parts.length === 3 ? parts[2] : raw
+    try {
+      return decodeURIComponent(encoded)
+    } catch {
+      return encoded
+    }
+  }
+
+  // filename= biasa.
+  const plain = header.match(/filename\s*=\s*([^;]+)/i)
+  if (plain) {
+    return plain[1].trim().replace(/^["']|["']$/g, "")
+  }
+
+  return null
+}
+
+/**
+ * Kembalikan true kalau filename dari Chrome `downloads.onCreated` perlu
+ * diganti dari response headers.
+ */
+export function needsBetterFilename(filename, mimeType) {
+  if (!filename) return true
+  const base = filename.toLowerCase().split(/[\\/]/).pop() // basename only
+  if (!base) return true
+  // Nama generic Chrome (download, unnamed, download.pdf asal-asalan).
+  if (/^(download|unnamed|file|untitled)(\.[a-z0-9]+)?$/i.test(base)) return true
+  // Tidak punya ekstensi file yang umum.
+  if (!/\.(pdf|png|jpe?g|gif|webp|bmp|tiff)$/i.test(base)) return true
+  return false
+}
+
+/**
+ * Ambil nama file dari path URL. Aman terhadap query string & fragment.
+ * Return "" kalau path-nya tidak punya nama file yang masuk akal.
+ */
+export function filenameFromUrl(url) {
+  try {
+    const parsed = new URL(url)
+    const base = parsed.pathname.split("/").filter(Boolean).pop() || ""
+    let decoded = base
+    try {
+      decoded = decodeURIComponent(base)
+    } catch {
+      /* biarkan mentah kalau percent-encoding rusak */
+    }
+    if (!decoded || decoded.length > 180) return ""
+    if (!/\.[a-z0-9]{1,8}$/i.test(decoded)) return ""
+    return decoded
+  } catch {
+    return ""
+  }
+}
+
+// Ekstensi fallback per Content-Type, dipakai kalau nama file tidak
+// bisacki diturunkan dari URL (mis. URL di-/download?id=123).
+const EXTENSION_BY_MIME = {
+  "application/pdf": ".pdf",
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "image/bmp": ".bmp",
+  "image/tiff": ".tiff",
+}
+
+/**
+ * Nama file cadangan ketika URL tidak memberi nama yang berguna.
+ * Mengembalikan "" kalau MIME-nya di luar daftar dokumen — pemanggil
+ * yang memutuskan cara menanganinya.
+ */
+export function fallbackFilename(mimeType) {
+  const ext = EXTENSION_BY_MIME[(mimeType || "").toLowerCase().trim()]
+  return ext ? `dokumen${ext}` : ""
 }

@@ -34,9 +34,50 @@ class Settings(BaseSettings):
     # ``mode="before"`` kita parse string comma-separated menjadi list.
     ADMIN_EMAILS: Annotated[List[str], NoDecode] = []
 
-    @field_validator("ADMIN_EMAILS", mode="before")
+    # ── SSO / OIDC (Authorization Code + PKCE) ───────────────────────────
+    # Baseline dari environment variable. Admin boleh override lewat file
+    # JSON di disk (lihat ``app/core/sso.py``) — jadi tidak perlu restart
+    # container saat konfigurasi SSO diubah dari UI admin.
+    #
+    # Domain yang boleh auto-register. Kosong = semua domain diterima
+    # (default, mengikuti keputusan produk). Isi = hanya email dengan
+    # domain ini yang boleh dibuat otomatis.
+    SSO_ENABLED: bool = False
+    SSO_CLIENT_ID: str = ""
+    SSO_CLIENT_SECRET: str = ""
+    SSO_AUTHORIZE_URL: str = ""
+    SSO_TOKEN_URL: str = ""
+    SSO_USERINFO_URL: str = ""
+    # Callback milik BACKEND — harus sama persis dengan yang didaftarkan
+    # di provider SSO. Callback milik frontend dikirim via query param
+    # ``redirect_uri`` dan divalidasi terhadap origin FE yang diizinkan.
+    SSO_REDIRECT_URI: str = ""
+    SSO_SCOPES: str = "openid email profile"
+    SSO_ALLOWED_DOMAINS: Annotated[List[str], NoDecode] = []
+    SSO_BUTTON_LABEL: str = "Login dengan SSO"
+    # Lokasi file override JSON (relatif ke working directory backend).
+    SSO_CONFIG_FILE: str = "config/sso_config.json"
+    # Auto-register user baru saat login SSO pertama.
+    SSO_AUTO_REGISTER: bool = True
+
+    # ── Keycloak (OIDC) ──────────────────────────────────────────────────
+    # Cara cepat setup SSO Keycloak: isi KEYCLOAK_URL + KEYCLOAK_REALM +
+    # KEYCLOAK_CLIENT_ID (+ secret untuk confidential client), lalu endpoint
+    # authorize/token/userinfo diturunkan otomatis oleh ``app/core/sso.py``.
+    #
+    # Nilai SSO_* di atas tetap menang kalau diisi eksplisit — jadi file ini
+    # hanya jadi shortcut, bukan sumber tunggal.
+    KEYCLOAK_URL: str = ""
+    KEYCLOAK_REALM: str = ""
+    KEYCLOAK_CLIENT_ID: str = ""
+    KEYCLOAK_CLIENT_SECRET: str = ""
+    # Client yang dipakai untuk Authorization Code + PKCE. Kalau kosong,
+    # memakai KEYCLOAK_CLIENT_ID.
+    KEYCLOAK_AUTHZ_CLIENT_ID: str = ""
+
+    @field_validator("ADMIN_EMAILS", "SSO_ALLOWED_DOMAINS", mode="before")
     @classmethod
-    def _parse_admin_emails(cls, v):
+    def _parse_csv_list(cls, v):
         if v is None or v == "":
             return []
         if isinstance(v, str):

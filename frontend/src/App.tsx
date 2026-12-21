@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
 import LoginPage from "@/pages/auth/LoginPage"
 import RegisterPage from "@/pages/auth/RegisterPage"
+import SsoCallbackPage from "@/pages/auth/SsoCallbackPage"
 import DashboardPage from "@/pages/DashboardPage"
 import DokumenListPage from "@/pages/dokumen/DokumenListPage"
 import UploadPage from "@/pages/dokumen/UploadPage"
@@ -24,6 +25,7 @@ import AdminUsersPage from "@/pages/admin/AdminUsersPage"
 import AdminUserDetailPage from "@/pages/admin/AdminUserDetailPage"
 import AdminApiKeysPage from "@/pages/admin/AdminApiKeysPage"
 import AdminModelsPage from "@/pages/admin/AdminModelsPage"
+import AdminSsoSettingsPage from "@/pages/admin/AdminSsoSettingsPage"
 import ActivatePage from "@/pages/ActivatePage"
 import ForgotPasswordPage from "@/pages/ForgotPasswordPage"
 import ResetPasswordPage from "@/pages/ResetPasswordPage"
@@ -58,6 +60,8 @@ export default function App() {
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/verify-email-change" element={<VerifyEmailChangePage />} />
+              {/* Callback SSO — pubblic, di luar ProtectedRoute. */}
+              <Route path="/sso/callback" element={<SsoCallbackPage />} />
 
               <Route element={<AuthLayoutRoute />}>
                 <Route path="/login" element={<LoginPage />} />
@@ -86,6 +90,7 @@ export default function App() {
                     <Route path="/admin/users/:id" element={<AdminUserDetailPage />} />
                     <Route path="/admin/api-keys" element={<AdminApiKeysPage />} />
                     <Route path="/admin/models" element={<AdminModelsPage />} />
+                    <Route path="/admin/sso" element={<AdminSsoSettingsPage />} />
                   </Route>
                 </Route>
               </Route>

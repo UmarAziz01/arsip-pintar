@@ -67,8 +67,9 @@ COPY --from=deps /opt/venv /opt/venv
 COPY --chown=arsip:arsip . /app
 
 # Siapkan folder volume model & cache agar bisa ditulis oleh user non-root `arsip`
-RUN mkdir -p /app/models /app/.cache/huggingface && \
-    chown -R arsip:arsip /app/models /app/.cache && \
+# /app/config = volume untuk file override konfigurasi SSO (dikelola admin).
+RUN mkdir -p /app/models /app/.cache/huggingface /app/config && \
+    chown -R arsip:arsip /app/models /app/.cache /app/config && \
     chmod +x /app/docker-entrypoint.sh
 
 USER arsip

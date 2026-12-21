@@ -13,6 +13,7 @@ import {
   HardDrive,
   Users,
   Brain,
+  ShieldQuestion,
 } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -73,6 +74,7 @@ const ADMIN_NAV_ITEMS = [
   { type: "link" as const, label: "User Management", path: "/admin/users", icon: Users },
   { type: "link" as const, label: "API Key (admin)", path: "/admin/api-keys", icon: KeyRound },
   { type: "link" as const, label: "Model Upload", path: "/admin/models", icon: Brain },
+  { type: "link" as const, label: "SSO Settings", path: "/admin/sso", icon: ShieldQuestion },
 ]
 
 type AdminNavLink = (typeof ADMIN_NAV_ITEMS)[number]

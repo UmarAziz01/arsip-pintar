@@ -23,10 +23,14 @@ import {
   MAX_FILE_SIZE_BYTES,
   shouldSkipUrl,
   isAllowedFile,
+  isBlockedExtension,
+  parseFilenameFromContentDisposition,
+  needsBetterFilename,
 } from "./src/config.js"
 import { loadConfig, recordUpload, resetStats, saveConfig } from "./src/storage.js"
 import { uploadExtensionFile, testConnection } from "./src/api.js"
 import { isBlobUrl, readBlobFromPage } from "./src/blob_bridge.js"
+import { captureUrlToBlob, normalizeUrl, detectMimeFromBytes, DOCUMENT_MIMES } from "./src/url_capture.js"
 
 // ─── Boot ────────────────────────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(() => {
@@ -121,9 +125,12 @@ async function sendOverlay(tabId, payload) {
   }
 }
 
-async function notifyTabOverlay(payload) {
+async function notifyTabOverlay(payload, targetTabId = null) {
   try {
     const targets = new Set(overlayTabs.get(payload.id) || [])
+
+    // Target eksplisit (mis. tab tempat user klik-kanan context menu).
+    if (targetTabId != null) targets.add(targetTabId)
 
     // lastFocusedWindow, BUKAN currentWindow: di service worker
     // "currentWindow" tidak jelas dan sering mengembalikan array kosong.
@@ -227,6 +234,17 @@ async function handleCompletedDownload(meta) {
     return
   }
 
+  // Installer/executable/arsip → jangan dibaca sama sekali. Dicek dari
+  // nama file (Chrome sudah tahu dari Content-Disposition/path) dan dari
+  // URL, SEBELUM fetch — supaya .exe/.msi/.apk tidak pernah masuk RAM.
+  if (isBlockedExtension(meta.filename) || isBlockedExtension(meta.url)) {
+    console.log(
+      "[EXT] skip: blocked type filename=%s url=%s",
+      meta.filename, meta.url,
+    )
+    return
+  }
+
   // ── Fetch → Blob ───────────────────────────────────────────────────
   // ── Fetch → Blob ───────────────────────────────────────────────────
   let blob
@@ -320,6 +338,20 @@ async function handleCompletedDownload(meta) {
     return
   }
 
+  // Guard signature: file bisa disamarkan jadi .pdf padahal isinya
+  // executable. Dicek dari 16 byte pertama — cukup untuk memastikan
+  // ini benar-benar dokumen sebelum dikirim ke server.
+  const signature = detectMimeFromBytes(
+    new Uint8Array(await blob.slice(0, 16).arrayBuffer()),
+  )
+  if (signature && !DOCUMENT_MIMES.has(signature)) {
+    console.log(
+      "[EXT] skip: blocked signature=%s filename=%s",
+      signature, meta.filename,
+    )
+    return
+  }
+
   // Re-cek ukuran aktual blob (fileSize dari onCreated bisa tidak akurat
   // untuk streamed responses).
   if (blob.size > MAX_FILE_SIZE_BYTES) {
@@ -340,7 +372,33 @@ async function handleCompletedDownload(meta) {
     return
   }
 
-  // ── Upload ─────────────────────────────────────────────────────────
+  // ── Upload + klasifikasi + notifikasi ──────────────────────────────
+  await runArchive({
+    blob,
+    filename: meta.filename,
+    mimeType: blob.type || meta.mimeType,
+    url: meta.url,
+    cfg,
+  })
+
+  console.log(
+    "[EXT] pipeline end  total=%ss  filename=%s",
+    ((Date.now() - t0) / 1000).toFixed(2),
+    meta.filename,
+  )
+}
+
+/**
+ * Tahap upload → klasifikasi → notifikasi.
+ *
+ * Dipakai oleh dua pemanggil: capture download otomatis, dan capture
+ * dari URL (context menu / omni-box). Keduanya butuh perilaku identik
+ * — upload yang sama, toast yang sama, pencatatan stats yang sama.
+ *
+ * `tabId` opsional — dipakai supaya toast "Memproses…" muncul di tab
+ * tempat user memicu aksi (konteks menu), bukan tab acak.
+ */
+async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, taskId = null }) {
   // Retry policy: 1x retry dengan delay 2s untuk NETWORK/timeout errors.
   // Tidak retry untuk ``accepted=false`` dari server (engine reject = final).
   // Backend sekarang sudah ada watchdog 25s di process_upload, jadi
@@ -348,19 +406,19 @@ async function handleCompletedDownload(meta) {
   // reason=ocr_timeout — bukan network error.
   console.log(
     "[EXT] upload start  filename=%s  size=%d  mime=%s",
-    meta.filename, blob.size, blob.type || meta.mimeType,
+    filename, blob.size, blob.type || mimeType,
   )
   const tUploadStart = Date.now()
-  const taskId = String(Date.now()) // Unique ID untuk toast di tab
+  const id = taskId || String(Date.now()) // Unique ID untuk toast di tab
 
-  // Tampilkan toast "Memproses..." ke tab aktif.
+  // Tampilkan toast "Memproses..." ke tab aktif (atau tab pemicu).
   if (cfg.showNotifications) {
     notifyTabOverlay({
-      id: taskId,
-      filename: meta.filename,
+      id,
+      filename,
       status: "processing",
       message: "Mengunggah file & menjalankan OCR AI...",
-    })
+    }, tabId)
   }
 
   let result = null
@@ -376,8 +434,8 @@ async function handleCompletedDownload(meta) {
           baseUrl: cfg.backendBaseUrl,
           apiKey: cfg.apiKey,
           blob,
-          filename: meta.filename,
-          mimeType: blob.type || meta.mimeType,
+          filename,
+          mimeType: blob.type || mimeType,
         })
         if (attempt === 2) {
           console.log("[EXT] upload retry sukses (attempt 2)")
@@ -408,8 +466,8 @@ async function handleCompletedDownload(meta) {
     )
     await recordUpload(
       {
-        filename: meta.filename,
-        url: meta.url,
+        filename,
+        url,
         status: "failed",
         reason: err.message,
         ts: Date.now(),
@@ -419,26 +477,21 @@ async function handleCompletedDownload(meta) {
     if (cfg.showNotifications) {
       const looksLike524 = err.message?.match(/524|HTTP\/2|fail/i)
       const body = looksLike524
-        ? `${meta.filename} — server timeout (524). Periksa daftar dokumen: file mungkin tetap tersimpan.`
-        : `${meta.filename} — ${err.message}`
+        ? `${filename} — server timeout (524). Periksa daftar dokumen: file mungkin tetap tersimpan.`
+        : `${filename} — ${err.message}`
       notify(
         looksLike524 ? "Upload timeout (cek list dokumen)" : "Upload gagal",
         body,
         "err",
       )
       notifyTabOverlay({
-        id: taskId,
-        filename: meta.filename,
+        id,
+        filename,
         status: "failed",
         message: err.message,
-      })
+      }, tabId)
     }
-    console.log(
-      "[EXT] pipeline end  total=%ss  filename=%s",
-      ((Date.now() - t0) / 1000).toFixed(2),
-      meta.filename,
-    )
-    return
+    return { ok: false, status: "failed", reason: err.message }
   }
 
   const uploadMs = Date.now() - tUploadStart
@@ -461,8 +514,8 @@ async function handleCompletedDownload(meta) {
     )
     await recordUpload(
       {
-        filename: doc?.nama_file_asli || meta.filename,
-        url: meta.url,
+        filename: doc?.nama_file_asli || filename,
+        url,
         status: "archived",
         reason: null,
         label: finalLabel,
@@ -478,61 +531,240 @@ async function handleCompletedDownload(meta) {
         ? `Perlu tinjauan · ${finalLabel}`
         : `✓ Tersimpan · ${finalLabel}`
       const body = confPct
-        ? `${meta.filename} (keyakinan ${confPct})`
-        : meta.filename
+        ? `${filename} (keyakinan ${confPct}%)`
+        : filename
       notify(title, body, "ok")
       notifyTabOverlay({
-        id: taskId,
-        filename: doc?.nama_file_asli || meta.filename,
+        id,
+        filename: doc?.nama_file_asli || filename,
         status: doc?.status === "PERLU_TINJAUAN" ? "PERLU_TINJAUAN" : "archived",
         label: finalLabel,
         confidence: doc?.ocr_akurasi,
-      })
+      }, tabId)
     }
-  } else {
-    // Pisahkan antara penolakan aturan/AI (ignored) dan kendala teknis (failed)
-    const reasonText = result.reason || "Dokumen tidak termasuk kategori akademik."
-    const isTechnicalFailure = /waktu pemrosesan|penyimpanan server|mengompresi/i.test(reasonText)
-    const entryStatus = isTechnicalFailure ? "failed" : "ignored"
+    return { ok: true, status: "archived", doc }
+  }
 
-    console.log(
-      "[EXT] upload %s in %ss  reason=%s",
-      entryStatus,
-      (uploadMs / 1000).toFixed(2),
-      reasonText,
-    )
-    await recordUpload(
-      {
-        filename: meta.filename,
-        url: meta.url,
-        status: entryStatus,
-        reason: reasonText,
-        ts: Date.now(),
-      },
-      entryStatus,
-    )
+  // Pisahkan antara penolakan aturan/AI (ignored) dan kendala teknis (failed)
+  const reasonText = result.reason || "Dokumen tidak termasuk kategori akademik."
+  const isTechnicalFailure = /waktu pemrosesan|penyimpanan server|mengompresi/i.test(reasonText)
+  const entryStatus = isTechnicalFailure ? "failed" : "ignored"
 
-    if (cfg.showNotifications) {
-      if (isTechnicalFailure) {
-        notify("Arsip Gagal", `${meta.filename} — ${reasonText}`, "err")
-        notifyTabOverlay({
-          id: taskId,
-          filename: meta.filename,
-          status: "failed",
-          message: reasonText,
-        })
-      } else {
-        // Tutup toast "Memproses" diam-diam untuk dokumen yang diabaikan
-        notifyTabOverlay({ id: taskId, status: "ignored" })
-      }
+  console.log(
+    "[EXT] upload %s in %ss  reason=%s",
+    entryStatus,
+    (uploadMs / 1000).toFixed(2),
+    reasonText,
+  )
+  await recordUpload(
+    {
+      filename,
+      url,
+      status: entryStatus,
+      reason: reasonText,
+      ts: Date.now(),
+    },
+    entryStatus,
+  )
+
+  if (cfg.showNotifications) {
+    if (isTechnicalFailure) {
+      notify("Arsip Gagal", `${filename} — ${reasonText}`, "err")
+      notifyTabOverlay({
+        id,
+        filename,
+        status: "failed",
+        message: reasonText,
+      }, tabId)
+    } else {
+      // Tutup toast "Memproses" diam-diam untuk dokumen yang diabaikan
+      notifyTabOverlay({ id, status: "ignored" }, tabId)
     }
   }
 
+  return { ok: false, status: entryStatus, reason: reasonText }
+}
+
+// ─── Capture dari URL (context menu / omni-box / popup) ─────────────────
+/**
+ * Alur "Simpan ke Arsip Pintar" — user memberi URL (klik-kanan link,
+ * ketik di address bar, atau paste di popup), extension mengambil
+ * filenya lalu mengirim ke backend untuk diklasifikasi.
+ *
+ * Bedanya dengan auto-download: ini AKSI EKSPLIT, jadi hasilnya selalu
+ * dilaporkan ke user (toast di tab + notifikasi), termasuk saat file
+ * ditolak. Yang tetap diam hanya file terblokir (exe/msi/apk) dan
+ * URL internal — sesuai permintaan "jangan dibaca, silent ignore".
+ */
+async function handleCaptureUrl(rawUrl, tabId = null) {
+  const t0 = Date.now()
+  const cfg = await loadConfig()
+
+  if (!cfg.apiKey) {
+    notify("Belum dikonfigurasi", "Isi API Key di halaman Settings extension.", "err")
+    return
+  }
+
+  const { url, note } = normalizeUrl(rawUrl)
+  if (!url) {
+    notify("URL tidak valid", "Masukkan URL lengkap (http/https).", "err")
+    return
+  }
+  if (note) console.log("[EXT] %s", note)
+
+  // Jangan pernah capture URL milik aplikasi kita sendiri atau skema
+  // internal browser — itu bukan dokumen eksternal.
+  if (shouldSkipUrl(url, cfg.backendBaseUrl, "")) {
+    console.log("[EXT] capture skip: internal url=%s", url)
+    notify("URL tidak diarsipkan", "URL internal aplikasi ini tidak perlu diarsipkan.", "err")
+    return
+  }
+
+  // Satu task ID untuk seluruh alur — toast di tab berubah status
+  // (mengambil → memproses → selesai) alih-alih menumpuk toast baru.
+  const taskId = `cap-${Date.now()}`
+
+  console.log("[EXT] capture start  url=%s  tab=%s", url, tabId ?? "-")
+
+  if (cfg.showNotifications) {
+    notifyTabOverlay({
+      id: taskId,
+      filename: url,
+      status: "processing",
+      message: "Mengambil file dari URL...",
+    }, tabId)
+  }
+
+  const result = await captureUrlToBlob({ url, tabId })
+
+  if (result.error) {
+    await reportCaptureError(result, url, cfg, tabId, taskId)
+    return
+  }
+
   console.log(
-    "[EXT] pipeline end  total=%ss  filename=%s",
-    ((Date.now() - t0) / 1000).toFixed(2),
-    meta.filename,
+    "[EXT] capture fetched  filename=%s  size=%d  mime=%s",
+    result.filename, result.blob.size, result.mimeType,
   )
+
+  const outcome = await runArchive({
+    blob: result.blob,
+    filename: result.filename,
+    mimeType: result.mimeType,
+    url,
+    cfg,
+    tabId,
+    taskId,
+  })
+
+  console.log(
+    "[EXT] capture end  total=%ss  status=%s",
+    ((Date.now() - t0) / 1000).toFixed(2),
+    outcome.status,
+  )
+}
+
+/**
+ * Laporkan kegagalan capture ke user.
+ *
+ * `silent: true` = file terblokir / tipe tidak didukung / kebesaran.
+ * Untuk aksi eksplisit, user perlu tahu kenapa tidak ada yang terjadi —
+ * tapi installer/executable tidak boleh dibaca, jadi pesannya singkat.
+ */
+async function reportCaptureError(result, url, cfg, tabId, taskId) {
+  const messages = {
+    blocked_type: "Tipe file ini tidak didukung (installer/executable) dan tidak diarsipkan.",
+    unsupported_type: "Tipe file ini bukan PDF atau gambar, jadi tidak diarsipkan.",
+    oversize: `Ukuran file melebihi batas ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB.`,
+    forbidden: "Server menolak akses ke file ini (perlu login).",
+    fetch_failed: "Gagal mengambil file dari URL tersebut.",
+    http_error: "Server mengembalikan error saat mengambil file.",
+  }
+  const text = messages[result.error] || "Gagal mengarsipkan URL ini."
+
+  console.log("[EXT] capture error  type=%s  msg=%s", result.error, result.message ?? "-")
+
+  // Jangan catat ke recentUploads — ini bukan upload yang gagal, hanya
+  // URL yang tidak memenuhi syarat.
+  if (cfg.showNotifications) {
+    notify("Tidak diarsipkan", text, "err")
+    notifyTabOverlay({
+      id: taskId,
+      filename: url,
+      status: "failed",
+      message: text,
+    }, tabId)
+  }
+}
+
+// ─── Context menu ────────────────────────────────────────────────────────
+/**
+ * Menu klik-kanan "Simpan ke Arsip Pintar".
+ *
+ * Muncul di link dan gambar. `documentUrlPatterns` dibatasi ke http/https
+ * supaya tidak muncul di halaman internal browser.
+ */
+const CONTEXT_MENU_ID = "ap-save-to-arsip"
+
+function createContextMenu() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_ID,
+      title: "Simpan ke Arsip Pintar",
+      contexts: ["link", "image"],
+      documentUrlPatterns: ["http://*/*", "https://*/*"],
+    })
+  })
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  createContextMenu()
+})
+
+chrome.runtime.onStartup.addListener(() => {
+  createContextMenu()
+})
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== CONTEXT_MENU_ID) return
+  const target = info.linkUrl || info.srcUrl
+  if (!target) return
+  handleCaptureUrl(target, tab?.id ?? null).catch((err) => {
+    console.error("[EXT] capture error:", err)
+  })
+})
+
+// ─── Omni-box ────────────────────────────────────────────────────────────
+/**
+ * Keyword "arsip" di address bar. User ketik: arsip <url>
+ *
+ * Chrome bisa mengirim teks lengkap ("arsip https://…") atau hanya
+ * sisanya, tergantung versi — jadi keyword-nya di-strip di sini kalau
+ * masih menempel.
+ */
+chrome.omnibox.onInputEntered.addListener((text) => {
+  const url = stripOmniboxKeyword(text)
+  if (!url) return
+  handleCaptureUrl(url, null).catch((err) => {
+    console.error("[EXT] omnibox capture error:", err)
+  })
+})
+
+chrome.omnibox.onInputChanged.addListener((text, suggest) => {
+  const url = stripOmniboxKeyword(text)
+  suggest([
+    {
+      description: url
+        ? "Simpan ke Arsip Pintar"
+        : "Ketik URL PDF atau gambar untuk diarsipkan",
+      text: url,
+    },
+  ])
+})
+
+function stripOmniboxKeyword(text) {
+  const trimmed = String(text || "").trim()
+  return trimmed.replace(/^arsip\s+/i, "").trim()
 }
 
 // ─── Notifikasi OS ──────────────────────────────────────────────────────
@@ -574,22 +806,6 @@ function notify(title, body, kind = "ok") {
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 /**
- * Kembalikan true kalau filename dari Chrome `downloads.onCreated` perlu
- * diganti dari response headers. Dipakai untuk URL seperti Google Drive
- * yang kasih nama generic (atau kosong) di path / suggestedFilename.
- */
-function needsBetterFilename(filename, mimeType) {
-  if (!filename) return true
-  const base = filename.toLowerCase().split(/[\\/]/).pop() // basename only
-  if (!base) return true
-  // Nama generic Chrome (download, unnamed, download.pdf asal-asalan).
-  if (/^(download|unnamed|file|untitled)(\.[a-z0-9]+)?$/i.test(base)) return true
-  // Tidak punya ekstensi file yang umum.
-  if (!/\.(pdf|png|jpe?g|gif|webp|bmp|tiff)$/i.test(base)) return true
-  return false
-}
-
-/**
  * MIME pre-filter sebelum fetch — hemat bandwidth dengan menolak tipe
  * yang jelas-jelas non-dokumen (video/audio/zip/installer).
  *
@@ -604,40 +820,6 @@ function preFilterMime(mimeType) {
   if (m === "application/octet-stream" || m === "binary/octet-stream") return "maybe"
   if (m.startsWith("application/pdf") || m.startsWith("image/")) return "allow"
   return "reject"
-}
-
-/**
- * Parse filename dari Content-Disposition header.
- * Support format RFC 6266:
- *   attachment; filename="KRS Genap 2024.pdf"
- *   attachment; filename=KRS.pdf
- *   attachment; filename*=UTF-8''KRS%20Genap%202024.pdf
- * Return string nama file, atau null kalau tidak ada.
- */
-function parseFilenameFromContentDisposition(header) {
-  if (!header) return null
-
-  // filename*= (RFC 5987 encoded) — prioritas tertinggi.
-  const star = header.match(/filename\*\s*=\s*([^;]+)/i)
-  if (star) {
-    const raw = star[1].trim().replace(/^["']|["']$/g, "")
-    // Format: charset'lang'value (mis. UTF-8''KRS%20Genap.pdf)
-    const parts = raw.split("'")
-    const encoded = parts.length === 3 ? parts[2] : raw
-    try {
-      return decodeURIComponent(encoded)
-    } catch {
-      return encoded
-    }
-  }
-
-  // filename= biasa.
-  const plain = header.match(/filename\s*=\s*([^;]+)/i)
-  if (plain) {
-    return plain[1].trim().replace(/^["']|["']$/g, "")
-  }
-
-  return null
 }
 
 // ─── Message router (popup → background) ────────────────────────────────
@@ -670,6 +852,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       await resetStats()
       await saveConfig({ recentUploads: [] })
       sendResponse({ ok: true })
+    })()
+    return true
+  }
+
+  if (msg.type === "AP_CAPTURE_URL") {
+    ;(async () => {
+      try {
+        await handleCaptureUrl(msg.url, msg.tabId ?? null)
+        sendResponse({ ok: true })
+      } catch (err) {
+        console.error("[EXT] capture error:", err)
+        sendResponse({ ok: false, error: err.message })
+      }
     })()
     return true
   }

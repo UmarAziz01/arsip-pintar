@@ -82,6 +82,21 @@ async def get_user_by_email(db: AsyncSession, email: str) -> Optional[m.User]:
     return res.scalar_one_or_none()
 
 
+async def get_user_by_email_ci(db: AsyncSession, email: str) -> Optional[m.User]:
+    """Cari user by email tanpa Attendee case.
+
+    Dipakai alur SSO: email dari provider bisa beda kapitalisasi dari yang
+    tersimpan di DB, padahal ``users_arsip.email`` unik.
+    """
+    normalized = (email or "").strip().lower()
+    if not normalized:
+        return None
+    res = await db.execute(
+        select(m.User).where(func.lower(m.User.email) == normalized)
+    )
+    return res.scalar_one_or_none()
+
+
 async def get_user_by_id(db: AsyncSession, user_id: uuid.UUID) -> Optional[m.User]:
     res = await db.execute(select(m.User).where(m.User.id == user_id))
     return res.scalar_one_or_none()

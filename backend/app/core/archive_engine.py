@@ -64,6 +64,19 @@ ALLOWED_UPLOAD_EXTENSIONS: tuple[str, ...] = (
     ".tiff",
 )
 
+# Ekstensi yang TIDAK boleh di-archive: installer, executable, arsip.
+# Dicek sebelum file dibaca ke RAM, jadi file seperti ini tidak pernah
+# menyentuh memori server sama sekali.
+BLOCKED_UPLOAD_EXTENSIONS: tuple[str, ...] = (
+    ".exe", ".msi", ".msix", ".msu", ".msp", ".mst",
+    ".bat", ".cmd", ".scr", ".com", ".cpl", ".dll", ".sys",
+    ".apk", ".aab", ".ipa",
+    ".dmg", ".pkg", ".deb", ".rpm", ".appimage", ".snap", ".flatpak",
+    ".app", ".run", ".sh", ".bash", ".zsh", ".ps1", ".vbs", ".jar", ".war",
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab",
+    ".iso", ".img",
+)
+
 REJECTION_MESSAGES: dict[str, str] = {
     "empty": "File yang diunggah kosong (0 byte). Pastikan file tidak rusak.",
     "oversize": f"Ukuran file melebihi batas maksimal {settings.MAX_FILE_SIZE_BYTES // (1024 * 1024)} MB.",
@@ -104,7 +117,15 @@ def get_rejection_message(reason: Optional[str]) -> str:
 def is_supported_file(content_type: Optional[str], file_name: str) -> bool:
     """Validasi awal MIME type dan ekstensi file sebelum dibaca ke RAM."""
     mime = (content_type or "").split(";")[0].strip().lower()
-    ext_valid = file_name.lower().endswith(ALLOWED_UPLOAD_EXTENSIONS)
+    name = (file_name or "").lower()
+
+    # Installer/executable/arsip → tolak lebih dulu. Kalau MIME-nya
+    # menyamar (mis. "application/pdf" untuk file .exe), cek ini yang
+    # menangkapnya — dan file tidak pernah dibaca ke RAM.
+    if name.endswith(BLOCKED_UPLOAD_EXTENSIONS):
+        return False
+
+    ext_valid = name.endswith(ALLOWED_UPLOAD_EXTENSIONS)
 
     # Jika MIME eksplisit dan bukan octet-stream, pastikan ada di whitelist
     if mime and mime not in ("application/octet-stream", "binary/octet-stream"):

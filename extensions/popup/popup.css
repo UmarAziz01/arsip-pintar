@@ -298,6 +298,52 @@ body {
   cursor: pointer;
 }
 
+/* ─── Capture dari URL ──────────────────────────────── */
+.ap-hint {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+  margin-bottom: 8px;
+}
+
+.ap-hint--error {
+  color: #b91c1c;
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+
+.ap-capture {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ap-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+  transition: border-color 120ms;
+}
+
+.ap-input:focus {
+  border-color: var(--primary);
+}
+
+.ap-capture .ap-btn {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
 /* ─── Recent list ──────────────────────────────────── */
 .ap-recent {
   list-style: none;

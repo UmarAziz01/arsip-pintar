@@ -17,6 +17,9 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - ADMIN_EMAILS=${ADMIN_EMAILS:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      # Origin frontend — dipakai backend untuk memvalidasi tujuan redirect
+      # setelah callback SSO (harus ada di CORS_ORIGINS juga).
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3008}
       - MINIO_ENABLED=${MINIO_ENABLED:-true}
       - MINIO_ENDPOINT=${MINIO_ENDPOINT}
       - MINIO_PUBLIC_ENDPOINT=${MINIO_PUBLIC_ENDPOINT:-}
@@ -24,8 +27,28 @@ services:
       - MINIO_SECRET_KEY=${MINIO_SECRET_KEY}
       - MINIO_BUCKET=${MINIO_BUCKET:-arsip-pintar}
       - MINIO_SECURE=${MINIO_SECURE:-false}
+      # SSO / OIDC — baseline; admin bisa override lewat UI /admin/sso
+      # (file override disimpan di volume arsip-config).
+      - SSO_ENABLED=${SSO_ENABLED:-false}
+      - SSO_CLIENT_ID=${SSO_CLIENT_ID:-}
+      - SSO_CLIENT_SECRET=${SSO_CLIENT_SECRET:-}
+      - SSO_AUTHORIZE_URL=${SSO_AUTHORIZE_URL:-}
+      - SSO_TOKEN_URL=${SSO_TOKEN_URL:-}
+      - SSO_USERINFO_URL=${SSO_USERINFO_URL:-}
+      - SSO_REDIRECT_URI=${SSO_REDIRECT_URI:-}
+      - SSO_SCOPES=${SSO_SCOPES:-openid email profile}
+      - SSO_ALLOWED_DOMAINS=${SSO_ALLOWED_DOMAINS:-}
+      - SSO_BUTTON_LABEL=${SSO_BUTTON_LABEL:-Login dengan SSO}
+      - SSO_AUTO_REGISTER=${SSO_AUTO_REGISTER:-true}
+      - SSO_CONFIG_FILE=/app/config/sso_config.json
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-}
+      - KEYCLOAK_REALM=${KEYCLOAK_REALM:-}
+      - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-}
+      - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:-}
+      - KEYCLOAK_AUTHZ_CLIENT_ID=${KEYCLOAK_AUTHZ_CLIENT_ID:-}
     volumes:
       - arsip-models:/app/models
+      - arsip-config:/app/config
     ports:
       - "${HOST_PORT_BE:-7000}:${PORT_BE:-7000}"
     networks:
@@ -60,6 +83,7 @@ services:
 
 volumes:
   arsip-models:
+  arsip-config:
 
 networks:
   arsip-net:

@@ -55,6 +55,9 @@ services:
       - GOOGLE_SCOPES=${GOOGLE_SCOPES:-https://www.googleapis.com/auth/drive.file}
       - GOOGLE_DRIVE_ROOT_FOLDER=${GOOGLE_DRIVE_ROOT_FOLDER:-Arsip Pintar}
       - GOOGLE_DRIVE_MIRROR_ENABLED=${GOOGLE_DRIVE_MIRROR_ENABLED:-true}
+      - GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS=${GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS:-900}
+      # File override disimpan di volume arsip-config (sama seperti SSO).
+      - GOOGLE_DRIVE_CONFIG_FILE=/app/config/gdrive_config.json
     volumes:
       - arsip-models:/app/models
       - arsip-config:/app/config

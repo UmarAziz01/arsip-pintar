@@ -12,8 +12,9 @@ import pytest
 from app.core import gdrive_config as mod
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def config_file(tmp_path, monkeypatch):
+    """Arahkan override file ke tmp — file asli tidak boleh tersentuh."""
     path = tmp_path / "gdrive_config.json"
     monkeypatch.setattr(mod.settings, "GOOGLE_DRIVE_CONFIG_FILE", str(path), raising=False)
     return path
@@ -69,9 +70,19 @@ def test_reset_hapus_override_kembali_ke_env(config_file, env_base):
     assert not config_file.exists()
 
 
-def test_env_berubah_langsung_terlihat(config_file, env_base, monkeypatch):
+def test_override_menang_atas_env(config_file, env_base, monkeypatch):
+    """File override selalu menang atas env (env << file)."""
     mod.save_gdrive_overrides({"client_id": "abc"})
     assert mod.get_gdrive_config().client_id == "abc"
+
+    monkeypatch.setattr(mod.settings, "GOOGLE_CLIENT_ID", "dari-env", raising=False)
+
+    assert mod.get_gdrive_config().client_id == "abc"
+
+
+def test_env_berubah_langsung_terlihat(config_file, env_base, monkeypatch):
+    """Tanpa override, perubahan env langsung terlihat (tanpa restart)."""
+    assert mod.get_gdrive_config().client_id == ""
 
     monkeypatch.setattr(mod.settings, "GOOGLE_CLIENT_ID", "dari-env", raising=False)
 
@@ -80,5 +91,7 @@ def test_env_berubah_langsung_terlihat(config_file, env_base, monkeypatch):
 
 def test_mask_secret_menutup_nilai(config_file, env_base):
     assert mod.mask_secret("") == ""
-    assert mod.mask_secret("abc").startswith("ab")
-    assert "8 karakter" in mod.mask_secret("12345678")
+    assert mod.mask_secret("abc") == "***"
+    masked = mod.mask_secret("12345678")
+    assert masked.startswith("12")
+    assert "8 karakter" in masked

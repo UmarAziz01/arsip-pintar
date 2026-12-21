@@ -1,4 +1,30 @@
-# React + TypeScript + Vite
+# Frontend — Arsip Pintar
+
+> Dokumentasi lengkap proyek (arsitektur, setup backend, SSO, Google Drive)
+> ada di **[README.md](../README.md)**. Dokumen ini khusus sisi frontend:
+> deploy, env, dan integrasi backend.
+
+## Halaman pengaturan
+
+| Halaman | Isi |
+| --- | --- |
+| `/settings` | Profil, kuota, API key, dan **Google Drive** (connect/disconnect akun Google + sinkronisasi dokumen). |
+| `/admin/sso` | Konfigurasi SSO (env + override file). |
+| `/admin/gdrive` | Konfigurasi OAuth Google Drive (Client ID/Secret, redirect URI, folder utama, job retry). |
+
+## Google Drive di sisi frontend
+
+Tombol **"Hubungkan Google Drive"** di `/settings` memanggil
+`POST /api/auth/google/connect-ticket`, lalu browser diarahkan ke
+`/api/auth/google/connect` (top-level navigation supaya cookie state bisa
+dibuat) → halaman consent Google → callback backend menyimpan token →
+browser kembali ke `/settings?google=...`.
+
+Tanpa backend OAuth Client ID/Secret, halaman `/settings` menampilkan
+panduan konfigurasi (redirect URI yang harus didaftarkan di Google Cloud
+Console). Status konfigurasi diambil dari `GET /api/auth/google/authorize`.
+
+---
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

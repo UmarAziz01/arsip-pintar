@@ -35,6 +35,7 @@ DEFAULT_LABEL = "Lainnya"
 STATUS_SYNCED = "SYNCED"
 STATUS_FAILED = "FAILED"
 STATUS_PENDING = "PENDING"
+STATUS_SKIPPED = "SKIPPED"
 
 
 # ── Token ────────────────────────────────────────────────────────────────
@@ -208,11 +209,11 @@ async def mirror_document(
     """Copy satu dokumen ke Google Drive. Return status ("SYNCED"/"FAILED"/"SKIPPED")."""
     cfg = gdrive_config.get_gdrive_config()
     if not cfg.enabled or not cfg.mirror_enabled:
-        return "SKIPPED"
+        return STATUS_SKIPPED
 
     # User yang belum connect Google Drive → dilewati, bukan error.
     if await get_token(db, user_id) is None:
-        return "SKIPPED"
+        return STATUS_SKIPPED
 
     existing = (
         await db.execute(
@@ -223,7 +224,7 @@ async def mirror_document(
         )
     ).scalar_one_or_none()
     if existing is not None and existing.status == STATUS_SYNCED:
-        return "SKIPPED"
+        return STATUS_SKIPPED
 
     record = existing
     if record is None:

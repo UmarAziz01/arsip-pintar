@@ -26,6 +26,16 @@ BE_ORIGIN = "https://be.example.com"
 USER_ID = uuid.UUID("11111111-2222-3333-4444-555555555555")
 
 
+@pytest.fixture(autouse=True)
+def override_file(tmp_path, monkeypatch):
+    """Override file diarahkan ke tmp — file konfigurasi asli tidak tersentuh."""
+    path = tmp_path / "gdrive_config.json"
+    monkeypatch.setattr(
+        gdrive_mod.settings, "GOOGLE_DRIVE_CONFIG_FILE", str(path), raising=False
+    )
+    return path
+
+
 @pytest.fixture
 def gdrive_env(monkeypatch):
     monkeypatch.setattr(gdrive_mod.settings, "GOOGLE_DRIVE_ENABLED", True, raising=False)

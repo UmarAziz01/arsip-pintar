@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     # Lokasi file override JSON (relatif ke working directory backend).
     # Diisi admin lewat UI "/admin/gdrive/config"; efektif: env << file.
     GOOGLE_DRIVE_CONFIG_FILE: str = "config/gdrive_config.json"
+    # Interval job retry sinkronisasi Google Drive (detik). 0 = matikan job.
+    GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS: int = 900
 
     @field_validator("ADMIN_EMAILS", "SSO_ALLOWED_DOMAINS", mode="before")
     @classmethod

@@ -22,6 +22,7 @@ from app.core.minio import ensure_bucket
 from app.modules.dokumen.router import router as dokumen_router
 from app.modules.admin.router import router as admin_router
 from app.modules.sso.router import router as sso_router
+from app.modules.gdrive import jobs as gdrive_jobs
 from app.modules.gdrive.router import router as gdrive_router
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,13 @@ async def lifespan(app: FastAPI):
         warmup()
     except Exception:
         logger.exception("warmup classifier gagal, request berikutnya akan coba lagi")
-    yield
+
+    # Job retry sinkronisasi Google Drive (dokumen yang belum tercermin).
+    gdrive_jobs.start(settings.GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS)
+    try:
+        yield
+    finally:
+        await gdrive_jobs.stop()
 
 
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)

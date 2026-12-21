@@ -161,6 +161,27 @@ async def upload_object(
         raise MinioUnavailable(f"Upload MinIO gagal: {exc}") from exc
 
 
+async def read_object(object_key: str) -> bytes:
+    """Baca seluruh isi object ke RAM.
+
+    Dipakai saat sinkronisasi ke Google Drive — file dikirim per dokumen,
+    jadi ukurannya sudah dibatasi MAX_FILE_SIZE_BYTES (10 MB).
+    """
+    if not settings.MINIO_ENABLED:
+        raise MinioUnavailable("MinIO dinonaktifkan di environment ini")
+    def _do() -> bytes:
+        response = _get_client().get_object(settings.MINIO_BUCKET, object_key)
+        try:
+            return response.read()
+        finally:
+            response.close()
+            response.release_conn()
+    try:
+        return await _run_sync(_do)
+    except S3Error as exc:
+        raise MinioUnavailable(f"Baca MinIO gagal: {exc}") from exc
+
+
 async def delete_object(object_key: str) -> None:
     if not settings.MINIO_ENABLED:
         return

@@ -75,6 +75,32 @@ class Settings(BaseSettings):
     # memakai KEYCLOAK_CLIENT_ID.
     KEYCLOAK_AUTHZ_CLIENT_ID: str = ""
 
+    # ── Google Drive (mirror dokumen per-user) ─────────────────────────────
+    # Setiap user connect Google Drive-nya sendiri (OAuth2 Authorization
+    # Code, scope drive.file). Dokumen yang tersimpan di MinIO ikut di-copy
+    # ke Drive user tersebut: <root>/<label klasifikasi>/<file>.
+    GOOGLE_DRIVE_ENABLED: bool = False
+    # API key project Google Cloud (akun developer). Dipakai untuk health-check:
+    # memverifikasi key valid & Drive API aktif di project tersebut.
+    # Catatan: Google Drive API TIDAK menerima API key untuk menulis file —
+    # penulisan tetap lewat OAuth2 di bawah.
+    GOOGLE_API_KEY: str = ""
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    # Callback milik BACKEND — harus sama persis dengan yang didaftarkan di
+    # Google Cloud Console (Authorized redirect URI).
+    GOOGLE_REDIRECT_URI: str = ""
+    GOOGLE_SCOPES: str = "https://www.googleapis.com/auth/drive.file"
+    # Folder utama di Drive user. Di dalamnya dibuat 4 subfolder label.
+    GOOGLE_DRIVE_ROOT_FOLDER: str = "Arsip Pintar"
+    # Master switch mirroring — matikan kalau hanya mau feature connect.
+    GOOGLE_DRIVE_MIRROR_ENABLED: bool = True
+    # Lokasi file override JSON (relatif ke working directory backend).
+    # Diisi admin lewat UI "/admin/gdrive/config"; efektif: env << file.
+    GOOGLE_DRIVE_CONFIG_FILE: str = "config/gdrive_config.json"
+    # Interval job retry sinkronisasi Google Drive (detik). 0 = matikan job.
+    GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS: int = 900
+
     @field_validator("ADMIN_EMAILS", "SSO_ALLOWED_DOMAINS", mode="before")
     @classmethod
     def _parse_csv_list(cls, v):

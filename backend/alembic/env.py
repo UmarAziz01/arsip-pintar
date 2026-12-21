@@ -19,6 +19,11 @@ from app.modules.dokumen.models import (
     MetadataOcrAi,
     DokumenTag,
 )
+from app.modules.gdrive.models import (
+    GoogleDriveToken,
+    GoogleDriveFolder,
+    GoogleDriveFile,
+)
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL_SYNC)

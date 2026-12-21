@@ -430,7 +430,117 @@ Kalau **Auto-register** dimatikan, email yang belum punya akun lokal akan
 ditolak (403). Buat dulu user-nya di `/admin/users`, atau nyalakan lagi
 auto-register.
 
-## 13. Catatan produksi
+## 13. Google Drive (mirror dokumen per-user)
+
+Setiap dokumen yang tersimpan di MinIO **ikut disalin** ke Google Drive
+milik user tersebut:
+
+```
+My Drive / Arsip Pintar / KRS / <nama file>
+My Drive / Arsip Pintar / KHS / <nama file>
+My Drive / Arsip Pintar / Transkrip / <nama file>
+My Drive / Arsip Pintar / Sertifikat / <nama file>
+```
+
+Folder utama dan subfolder dibuat otomatis saat dokumen pertama dikirim.
+Kalau label final dokumen diganti, file-nya ikut dipindah ke folder yang
+sesuai. Dokumen yang dihapus juga dibuang dari Drive.
+
+### 13.1. Kenapa bukan API key
+
+Google Drive API **tidak bisa menulis file memakai API key** — API key
+hanya berlaku untuk akses data publik. Supaya file benar-benar masuk ke
+Drive milik user, dipakai **OAuth 2.0 Authorization Code** per-user: user
+klik "Hubungkan Google Drive" di halaman **Pengaturan**, menyetujui di
+Google, lalu refresh token-nya disimpan (terenkripsi) di database.
+
+### 13.2. Setup Google Cloud Console
+
+1. Buat project → aktifkan **Google Drive API**.
+2. **APIs & Services → Credentials → Create Credentials → OAuth client ID**
+   → tipe **Web application**.
+3. **Authorized redirect URI** (harus persis):
+   `https://arsippintar.sinflab.my.id/api/auth/google/callback`
+4. Salin **Client ID** dan **Client secret**, lalu isikan di halaman
+   **Admin → Google Drive** (lihat 13.4).
+
+### 13.3. Environment variable
+
+Nilai di bawah adalah **baseline**. Admin bisa menimpanya lewat halaman
+**Admin → Google Drive** tanpa restart — file override
+(`/app/config/gdrive_config.json`, di volume `arsip-config`) menang atas env.
+
+```bash
+GOOGLE_DRIVE_ENABLED=true
+# API key project (opsional) — hanya untuk checking konfigurasi project.
+# Google TIDAK mengizinkan menulis file ke Drive memakai API key.
+GOOGLE_API_KEY=<api-key-project>
+GOOGLE_CLIENT_ID=<client-id>.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=<client-secret>
+# Callback BACKEND — samakan dengan yang didaftarkan di Google Cloud Console.
+GOOGLE_REDIRECT_URI=https://arsippintar.sinflab.my.id/api/auth/google/callback
+GOOGLE_SCOPES=https://www.googleapis.com/auth/drive.file
+GOOGLE_DRIVE_ROOT_FOLDER=Arsip Pintar
+GOOGLE_DRIVE_MIRROR_ENABLED=true
+# Interval job retry sinkronisasi (detik). 0 = matikan job.
+GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS=900
+```
+
+> Scope `drive.file` = aplikasi hanya boleh mengakses file yang dibuat
+> aplikasi sendiri di Drive user tersebut.
+
+### 13.4. Isi lewat UI admin
+
+Admin → **Google Drive**:
+
+| Field | Keterangan |
+| --- | --- |
+| Client ID / Client Secret | Dari Google Cloud Console. Secret disimpan **terenkripsi** di `gdrive_config.json`. |
+| Redirect URI | Harus sama persis dengan *Authorized redirect URI*. |
+| API key project | Opsional, hanya checking konfigurasi. |
+| Folder utama | Default `Arsip Pintar`. |
+
+Endpoint yang dipakai:
+
+| Method | Path | Fungsi |
+| --- | --- | --- |
+| `GET` | `/api/admin/gdrive/config` | Konfigurasi efektif + provenance. |
+| `PATCH` | `/api/admin/gdrive/config` | Simpan override (field tidak dikirim tidak berubah). |
+| `DELETE` | `/api/admin/gdrive/config` | Hapus override, kembali ke nilai env. |
+| `GET` | `/api/auth/google/authorize` | Health-check + URL consent (user login). |
+
+### 13.5. Migrasi database
+
+Feature ini memakai 3 tabel baru (`google_drive_tokens`,
+`google_drive_folders`, `google_drive_files`). Jalankan migrasi sebelum
+menyalakan fiturnya:
+
+```bash
+docker compose --env-file .env.docker exec backend alembic upgrade head
+```
+
+### 13.6. Pakai
+
+1. User login → **Pengaturan** → bagian **Google Drive** → **Hubungkan
+   Google Drive**.
+2. Setujui permintaan izin di halaman Google (pakai akun Google-nya sendiri).
+3. Dokumen baru otomatis tersalin. Untuk dokumen lama, tekan
+   **Sinkronkan**.
+
+### 13.7. Kapan file masuk ke Drive
+
+| Pemicu | Perilaku |
+| --- | --- |
+| Upload dokumen | Langsung di-*mirror* (background task), tidak perlu sinkron manual. |
+| Ubah/approve label | File di Drive ikut dipindah ke folder label baru. |
+| Hapus dokumen | Salinan di Drive dibuang ke sampah. |
+| Job retry (default 15 menit) | Menyalin ulang dokumen yang `PENDING`/`FAILED` atau belum punya record — mis. worker restart atau user baru connect. |
+
+Upload ke Google Drive dilakukan **dari server** (backend), memakai OAuth
+token user tersebut — bandwidth yang dipakai adalah egress server, bukan
+perangkat user. User hanya mengunggah ke MinIO satu kali.
+
+## 14. Catatan produksi
 
 1. **HTTPS termination** — compose ini serve HTTP. Untuk prod, taruh
    Cloudflare / nginx-proxy di depan dan propagasi `X-Forwarded-Proto`

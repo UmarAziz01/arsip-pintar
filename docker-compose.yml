@@ -46,6 +46,18 @@ services:
       - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-}
       - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:-}
       - KEYCLOAK_AUTHZ_CLIENT_ID=${KEYCLOAK_AUTHZ_CLIENT_ID:-}
+      # Google Drive (OAuth2 per-user + mirror dokumen)
+      - GOOGLE_DRIVE_ENABLED=${GOOGLE_DRIVE_ENABLED:-false}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-}
+      - GOOGLE_SCOPES=${GOOGLE_SCOPES:-https://www.googleapis.com/auth/drive.file}
+      - GOOGLE_DRIVE_ROOT_FOLDER=${GOOGLE_DRIVE_ROOT_FOLDER:-Arsip Pintar}
+      - GOOGLE_DRIVE_MIRROR_ENABLED=${GOOGLE_DRIVE_MIRROR_ENABLED:-true}
+      - GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS=${GOOGLE_DRIVE_RETRY_INTERVAL_SECONDS:-900}
+      # File override disimpan di volume arsip-config (sama seperti SSO).
+      - GOOGLE_DRIVE_CONFIG_FILE=/app/config/gdrive_config.json
     volumes:
       - arsip-models:/app/models
       - arsip-config:/app/config

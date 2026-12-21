@@ -85,6 +85,16 @@ export const BACKEND_CONFIG = {
       ssoCallback: "/auth/sso/callback",
       ssoExchange: "/auth/sso/exchange",
     },
+    // Google Drive (OAuth2 per-user). `googleConnect` dipakai sebagai
+    // top-level navigation (window.location) ke halaman consent Google.
+    google: {
+      status: "/auth/google/status",
+      authorize: "/auth/google/authorize",
+      connectTicket: "/auth/google/connect-ticket",
+      connect: "/auth/google/connect",
+      disconnect: "/auth/google/disconnect",
+      sync: "/auth/google/sync",
+    },
     labels: "/labels",
     tags: "/tags",
     dokumen: {
@@ -128,6 +138,8 @@ export const BACKEND_CONFIG = {
       modelsUpload: "/admin/models/onnx",
       // Konfigurasi SSO (env baseline + override file JSON)
       ssoConfig: "/admin/sso/config",
+      // Konfigurasi Google Drive (env baseline + override file JSON)
+      gdriveConfig: "/admin/gdrive/config",
     },
   },
 } as const

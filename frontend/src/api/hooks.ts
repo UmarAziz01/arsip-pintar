@@ -39,9 +39,14 @@ import {
   type AdminApiKeyCreated,
   type AdminPasswordResetOut,
   type ModelStatusOut,
+  type GDriveConfig,
+  type GDriveConfigUpdate,
   type SsoConfig,
   type SsoConfigUpdate,
   type SsoStatus,
+  type GoogleAuthorizeInfo,
+  type GoogleDriveStatus,
+  type GoogleSyncResult,
 } from "./endpoints/api.service"
 
 // ======================================================================
@@ -55,6 +60,11 @@ export const qkAuth = {
 
 export const qkApiKeys = {
   list: ["auth", "api-keys"] as const,
+}
+
+export const qkGoogleDrive = {
+  status: ["auth", "google-drive"] as const,
+  authorize: ["auth", "google-drive", "authorize"] as const,
 }
 
 export const qkMaster = {
@@ -86,6 +96,7 @@ export const qkAdmin = {
     ["admin", "api-keys", params ?? {}] as const,
   modelStatus: ["admin", "model-status"] as const,
   ssoConfig: ["admin", "sso-config"] as const,
+  gdriveConfig: ["admin", "gdrive-config"] as const,
 }
 
 // ======================================================================
@@ -183,6 +194,59 @@ export function useSsoExchange() {
     onSuccess: ({ user }) => {
       setCurrentUser(user)
       qc.setQueryData(qkAuth.me, { user })
+    },
+  })
+}
+
+// ======================================================================
+// GOOGLE DRIVE (per-user)
+// ======================================================================
+
+/** Status koneksi Google Drive user. */
+export function useGoogleDriveStatus() {
+  return useQuery<GoogleDriveStatus>({
+    queryKey: qkGoogleDrive.status,
+    queryFn: () => apiService.getGoogleDriveStatus(),
+    staleTime: 30_000,
+    retry: false,
+  })
+}
+
+/** Info endpoint authorize Google + health-check API key project. */
+export function useGoogleAuthorizeInfo() {
+  return useQuery<GoogleAuthorizeInfo>({
+    queryKey: qkGoogleDrive.authorize,
+    queryFn: () => apiService.getGoogleAuthorizeInfo(),
+    staleTime: 30_000,
+    retry: false,
+  })
+}
+
+/** Hubungkan akun Google Drive (mengarahkan browser ke consent Google). */
+export function useConnectGoogleDrive() {
+  return useMutation<void, Error>({
+    mutationFn: () => apiService.connectGoogleDrive(),
+  })
+}
+
+/** Putuskan akun Google Drive. */
+export function useDisconnectGoogleDrive() {
+  const qc = useQueryClient()
+  return useMutation<void, Error>({
+    mutationFn: () => apiService.disconnectGoogleDrive(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qkGoogleDrive.status })
+    },
+  })
+}
+
+/** Sinkronkan dokumen lama ke Google Drive. */
+export function useSyncGoogleDrive() {
+  const qc = useQueryClient()
+  return useMutation<GoogleSyncResult, Error>({
+    mutationFn: () => apiService.syncGoogleDrive(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qkGoogleDrive.status })
     },
   })
 }
@@ -614,6 +678,38 @@ export function useResetAdminSsoConfig() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qkAdmin.ssoConfig })
       qc.invalidateQueries({ queryKey: qkAuth.ssoStatus })
+    },
+  })
+}
+
+export function useAdminGDriveConfig() {
+  return useQuery<GDriveConfig>({
+    queryKey: qkAdmin.gdriveConfig,
+    queryFn: () => apiService.getGDriveConfig(),
+    staleTime: 30_000,
+  })
+}
+
+export function useUpdateAdminGDriveConfig() {
+  const qc = useQueryClient()
+  return useMutation<GDriveConfig, Error, GDriveConfigUpdate>({
+    mutationFn: (payload: GDriveConfigUpdate) => apiService.updateGDriveConfig(payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qkAdmin.gdriveConfig })
+      qc.invalidateQueries({ queryKey: qkGoogleDrive.status })
+      qc.invalidateQueries({ queryKey: qkGoogleDrive.authorize })
+    },
+  })
+}
+
+export function useResetAdminGDriveConfig() {
+  const qc = useQueryClient()
+  return useMutation<GDriveConfig, Error, void>({
+    mutationFn: () => apiService.resetGDriveConfig(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qkAdmin.gdriveConfig })
+      qc.invalidateQueries({ queryKey: qkGoogleDrive.status })
+      qc.invalidateQueries({ queryKey: qkGoogleDrive.authorize })
     },
   })
 }

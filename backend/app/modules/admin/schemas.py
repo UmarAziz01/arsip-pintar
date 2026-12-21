@@ -163,3 +163,43 @@ class SsoConfigUpdateIn(BaseModel):
     allowed_domains: Optional[List[str]] = None
     button_label: Optional[str] = None
     auto_register: Optional[bool] = None
+
+
+class GDriveConfigOut(BaseModel):
+    """Konfigurasi Google Drive efektif + provenance tiap field."""
+
+    enabled: bool
+    ready: bool
+    api_key_set: bool
+    api_key_masked: str
+    client_id: str
+    client_secret_set: bool
+    client_secret_masked: str
+    redirect_uri: str
+    scopes: str
+    root_folder: str
+    mirror_enabled: bool
+    # Field mana yang di-override oleh file JSON (bukan env).
+    overridden_fields: List[str]
+    # Lokasi file override di disk.
+    config_file: str
+    # Ada override file sama sekali?
+    has_file_override: bool
+
+
+class GDriveConfigUpdateIn(BaseModel):
+    """Partial update konfigurasi Google Drive.
+
+    Field yang tidak dikirim (atau dikirim ``None``) tidak berubah. Untuk
+    ``client_secret``, ``None`` berarti "jangan diubah" sedangkan string
+    kosong berarti "hapus secret".
+    """
+
+    enabled: Optional[bool] = None
+    api_key: Optional[str] = None
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = None
+    redirect_uri: Optional[str] = None
+    scopes: Optional[str] = None
+    root_folder: Optional[str] = None
+    mirror_enabled: Optional[bool] = None

@@ -35,6 +35,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.dependencies import get_current_user, get_db, require_admin
 from app.core.config import settings
+from app.core.gdrive_config import (
+    OVERRIDE_KEYS as GD_OVERRIDE_KEYS,
+)
+from app.core.gdrive_config import (
+    config_path as gdrive_config_path,
+)
+from app.core.gdrive_config import (
+    get_gdrive_config,
+)
+from app.core.gdrive_config import (
+    read_overrides as gdrive_read_overrides,
+)
+from app.core.gdrive_config import (
+    reset_gdrive_overrides,
+)
+from app.core.gdrive_config import (
+    save_gdrive_overrides,
+)
 from app.core.security import (
     CurrentUser,
     generate_api_key,
@@ -53,6 +71,8 @@ from app.modules.admin import crud as admin_crud
 from app.modules.admin.schemas import (
     ApiKeyAdminOut,
     ApiKeyBulkCreatedOut,
+    GDriveConfigOut,
+    GDriveConfigUpdateIn,
     ModelFileInfo,
     ModelStatusOut,
     PasswordResetOut,
@@ -574,3 +594,80 @@ async def reset_sso_config_endpoint(
     reset_sso_overrides()
     logger.info("Admin mereset konfigurasi SSO ke nilai env.")
     return _sso_config_payload()
+
+
+# ── Google Drive ───────────────────────────────────────────────────────
+def _gdrive_config_payload() -> GDriveConfigOut:
+    """Konfigurasi Google Drive efektif + daftar field yang di-override file JSON."""
+    cfg = get_gdrive_config()
+    overrides = gdrive_read_overrides()
+    return GDriveConfigOut(
+        enabled=cfg.enabled,
+        ready=cfg.is_ready,
+        api_key_set=cfg.api_key_present,
+        api_key_masked=mask_secret(cfg.api_key),
+        client_id=cfg.client_id,
+        client_secret_set=bool(cfg.client_secret),
+        client_secret_masked=mask_secret(cfg.client_secret),
+        redirect_uri=cfg.redirect_uri,
+        scopes=cfg.scopes,
+        root_folder=cfg.root_folder,
+        mirror_enabled=cfg.mirror_enabled,
+        overridden_fields=sorted(overrides.keys()),
+        config_file=str(gdrive_config_path()),
+        has_file_override=bool(overrides),
+    )
+
+
+@router.get("/gdrive/config", response_model=GDriveConfigOut)
+async def get_gdrive_config_endpoint(
+    _admin: CurrentUser = Depends(require_admin),
+):
+    """Konfigurasi Google Drive efektif (env + override file JSON)."""
+    return _gdrive_config_payload()
+
+
+@router.patch("/gdrive/config", response_model=GDriveConfigOut)
+async def update_gdrive_config_endpoint(
+    payload: GDriveConfigUpdateIn,
+    _admin: CurrentUser = Depends(require_admin),
+):
+    """Ubah konfigurasi Google Drive — disimpan sebagai override di file JSON.
+
+    Nilai env tidak diubah; file JSON yang dipakai sebagai lapisan override.
+    Field yang tidak dikirim tidak berubah.
+    """
+    patch = payload.model_dump(exclude_unset=True)
+    if not patch:
+        return _gdrive_config_payload()
+
+    # ``client_secret`` tidak pernah dikembalikan apa adanya (hanya masked),
+    # jadi string kosong berarti admin sengaja menghapus secret.
+    overrides = dict(gdrive_read_overrides())
+    for key, value in patch.items():
+        if key not in GD_OVERRIDE_KEYS:
+            continue
+        if value is None:
+            continue
+        overrides[key] = value
+
+    try:
+        save_gdrive_overrides(overrides)
+    except OSError as exc:
+        logger.exception("Gagal menulis konfigurasi Google Drive")
+        raise HTTPException(500, f"Gagal menyimpan konfigurasi Google Drive: {exc}")
+
+    logger.info(
+        "Admin memperbarui konfigurasi Google Drive (field: %s).", ", ".join(sorted(patch))
+    )
+    return _gdrive_config_payload()
+
+
+@router.delete("/gdrive/config", response_model=GDriveConfigOut)
+async def reset_gdrive_config_endpoint(
+    _admin: CurrentUser = Depends(require_admin),
+):
+    """Hapus override file — konfigurasi kembali ke nilai environment variable."""
+    reset_gdrive_overrides()
+    logger.info("Admin mereset konfigurasi Google Drive ke nilai env.")
+    return _gdrive_config_payload()

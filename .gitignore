@@ -104,3 +104,9 @@ venv/
 # 8. Konfigurasi runtime SSO (diisi admin lewat UI /admin/sso)
 # ==========================================
 backend/config/sso_config.json
+
+# ==========================================
+# 9. Konfigurasi runtime Google Drive (diisi admin lewat UI /admin/gdrive)
+#    Berisi OAuth client secret (terenkripsi) + API key project.
+# ==========================================
+backend/config/gdrive_config.json

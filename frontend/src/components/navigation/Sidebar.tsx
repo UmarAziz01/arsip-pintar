@@ -14,6 +14,7 @@ import {
   Users,
   Brain,
   ShieldQuestion,
+  Cloud,
 } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -25,8 +26,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-// import { ModeToggle } from "@/components/mode-toggle"
-// import { LanguageToggle } from "@/components/language-toggle"
+import { ModeToggle } from "@/components/mode-toggle"
+import { LanguageToggle } from "@/components/language-toggle"
+import { Settings } from "lucide-react"
 import { Spinner } from "@/components/Spinner"
 import { useAuthStore } from "@/stores/useAuthStore"
 import { useLogout } from "@/api/hooks"
@@ -75,6 +77,7 @@ const ADMIN_NAV_ITEMS = [
   { type: "link" as const, label: "API Key (admin)", path: "/admin/api-keys", icon: KeyRound },
   { type: "link" as const, label: "Model Upload", path: "/admin/models", icon: Brain },
   { type: "link" as const, label: "SSO Settings", path: "/admin/sso", icon: ShieldQuestion },
+  { type: "link" as const, label: "Google Drive", path: "/admin/gdrive", icon: Cloud },
 ]
 
 type AdminNavLink = (typeof ADMIN_NAV_ITEMS)[number]
@@ -300,9 +303,9 @@ export default function Sidebar() {
         <div className="p-2 border-t bg-zinc-50/75 dark:bg-zinc-900/50 space-y-1.5 shrink-0 flex flex-col">
           {!isCollapsed ? (
             <div className="flex flex-col gap-1 justify-center">
-              {/* <LanguageToggle isCollapsed={isCollapsed} /> */}
-              {/* <ModeToggle isCollapsed={isCollapsed} /> */}
-              {/* <Link
+              {<LanguageToggle isCollapsed={isCollapsed} />}
+              {<ModeToggle isCollapsed={isCollapsed} />}
+              {<Link
                 to="/settings"
                 className="h-9 w-full flex items-center gap-2.5 px-2.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300 border border-transparent hover:border-zinc-200 dark:hover:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors"
                 title="Pengaturan Tampilan"
@@ -310,7 +313,7 @@ export default function Sidebar() {
               >
                 <Settings className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400" />
                 <span className="truncate flex-1 text-left">Pengaturan</span>
-              </Link> */}
+              </Link>}
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">

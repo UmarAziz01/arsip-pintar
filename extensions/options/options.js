@@ -114,9 +114,9 @@ async function save() {
   const baseUrl = els.inpBaseUrl.value.trim()
   const apiKey  = els.inpApiKey.value.trim()
 
-  if (apiKey && !apiKey.startsWith("apk_")) {
+  if (apiKey && !apiKey.startsWith("Arsip_Pintar_")) {
     showStatus(
-      "Peringatan: Kunci API tidak ber-prefix 'apk_'. Backend kemungkinan akan menolaknya.",
+      "Peringatan: Kunci API tidak ber-prefix 'Arsip_Pintar_'. Backend kemungkinan akan menolaknya.",
       "neutral",
     )
   } else {

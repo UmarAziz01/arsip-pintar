@@ -59,7 +59,7 @@ def test_verify_password_format_hash_rusak():
 def test_generate_dan_hash_api_key():
     plain, hashed = generate_api_key()
 
-    assert plain.startswith("apk_")
+    assert plain.startswith("Arsip_Pintar_")
     assert len(hashed) == 64  # Panjang standar hex SHA-256
     assert hash_api_key(plain) == hashed
 

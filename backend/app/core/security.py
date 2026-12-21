@@ -52,7 +52,7 @@ def hash_api_key(raw_key: str) -> str:
 
 def generate_api_key() -> tuple[str, str]:
     """Return (plain_key, hashed_key). Plain key = 40 char token."""
-    plain = "apk_" + secrets.token_urlsafe(32)
+    plain = "Arsip_Pintar_" + secrets.token_urlsafe(32)
     return plain, hash_api_key(plain)
 
 

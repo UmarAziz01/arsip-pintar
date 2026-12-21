@@ -63,7 +63,7 @@ export function getGroupsFromCookie(): string[] {
 /**
  * Hapus prefix `/` di depan nama group agar konsisten dengan format
  * `role.code` di database (yang tidak ber-prefix).
- * `/SINF_Role_KetuaProdi` → `SINF_Role_KetuaProdi`.
+ * `/SINF_Role_KetuaProdi` → `SINF_Role_KetuaProdiu`.
  */
 export function formatGroupName(group: string): string {
   return group.replace(/^\//, "")

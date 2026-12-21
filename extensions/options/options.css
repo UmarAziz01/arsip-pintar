@@ -226,6 +226,16 @@ body {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 12%, transparent);
 }
 
+.ap-textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 9px 12px;
+  line-height: 1.5;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
 .ap-input-row {
   display: flex;
   gap: 6px;

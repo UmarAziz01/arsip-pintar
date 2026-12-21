@@ -27,10 +27,30 @@ import {
   parseFilenameFromContentDisposition,
   needsBetterFilename,
 } from "./src/config.js"
-import { loadConfig, recordUpload, resetStats, saveConfig } from "./src/storage.js"
-import { uploadExtensionFile, testConnection } from "./src/api.js"
+import {
+  loadConfig,
+  recordUpload,
+  resetStats,
+  saveConfig,
+  isHashSeen,
+  markHashSeen,
+} from "./src/storage.js"
+import { uploadExtensionFile, testConnection, fetchStorageStat, fetchReviewQueue } from "./src/api.js"
 import { isBlobUrl, readBlobFromPage } from "./src/blob_bridge.js"
 import { captureUrlToBlob, normalizeUrl, detectMimeFromBytes, DOCUMENT_MIMES } from "./src/url_capture.js"
+import {
+  enqueue,
+  listQueue,
+  countQueue,
+  getItem,
+  deleteItem,
+  clearQueue,
+  findByHash,
+  updateItem,
+  pruneQueue,
+  sha256Hex,
+} from "./src/queue.js"
+import { evaluateDomain } from "./src/rules.js"
 
 // ─── Boot ────────────────────────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(() => {
@@ -38,10 +58,18 @@ chrome.runtime.onInstalled.addListener(() => {
   // Alarm harian untuk housekeeping stats (reset tidak wajib, tapi
   // berguna kalau kita mau kasih ringkasan harian).
   chrome.alarms.create("ap-housekeeping", { periodInMinutes: 60 * 24 })
+  // Alarm retry antrean offline (file yang gagal upload karena jaringan).
+  // Satu menit adalah nilai minimum Chrome yang masuk akal.
+  chrome.alarms.create("ap-queue-retry", { periodInMinutes: 1 })
 })
 
 chrome.runtime.onStartup.addListener(() => {
   console.log("[arsip-pintar] started")
+  // Coba kirim antrean yang tertinggal dari sesi sebelumnya.
+  processQueue().catch((err) =>
+    console.warn("[EXT] proses antrean saat startup gagal:", err),
+  )
+  updateBadge().catch(() => {})
 })
 
 // ─── Download interceptor ───────────────────────────────────────────────
@@ -201,6 +229,24 @@ async function handleCompletedDownload(meta) {
   // ── Filter ─────────────────────────────────────────────────────────
   if (shouldSkipUrl(meta.url, cfg.backendBaseUrl, meta.referrer)) {
     console.log("[EXT] skip: internal/self or null-origin blob url", meta.url, meta.referrer)
+    return
+  }
+
+  // Aturan domain (daftar putih / blokir) — dicek sebelum fetch supaya
+  // file dari situs yang diblokir tidak pernah dibaca.
+  const verdict = evaluateDomain(meta.url, cfg.domainRules)
+  if (verdict.action === "deny") {
+    console.log("[EXT] skip: domain rule  reason=%s", verdict.reason)
+    await recordUpload(
+      {
+        filename: meta.filename,
+        url: meta.url,
+        status: "ignored",
+        reason: verdict.reason,
+        ts: Date.now(),
+      },
+      "ignored",
+    )
     return
   }
 
@@ -373,12 +419,47 @@ async function handleCompletedDownload(meta) {
   }
 
   // ── Upload + klasifikasi + notifikasi ──────────────────────────────
+  // Dedupe: file dengan isi identik (hash sama) tidak boleh terupload
+  // dua kali — entah itu file yang sama diunduh ulang, atau dokumen
+  // yang sama dari beberapa portal.
+  const hash = await sha256Hex(blob)
+  const dupInQueue = await findByHash(hash)
+  if (dupInQueue) {
+    console.log("[EXT] skip: duplikat (sudah ada di antrean) filename=%s", meta.filename)
+    await recordUpload(
+      {
+        filename: meta.filename,
+        url: meta.url,
+        status: "duplicate",
+        reason: "File identik sudah ada di antrean.",
+        ts: Date.now(),
+      },
+      "duplicate",
+    )
+    return
+  }
+  if (await isHashSeen(hash)) {
+    console.log("[EXT] skip: duplikat (sudah pernah diarsipkan) filename=%s", meta.filename)
+    await recordUpload(
+      {
+        filename: meta.filename,
+        url: meta.url,
+        status: "duplicate",
+        reason: "File identik sudah pernah diarsipkan.",
+        ts: Date.now(),
+      },
+      "duplicate",
+    )
+    return
+  }
+
   await runArchive({
     blob,
     filename: meta.filename,
     mimeType: blob.type || meta.mimeType,
     url: meta.url,
     cfg,
+    hash,
   })
 
   console.log(
@@ -398,7 +479,7 @@ async function handleCompletedDownload(meta) {
  * `tabId` opsional — dipakai supaya toast "Memproses…" muncul di tab
  * tempat user memicu aksi (konteks menu), bukan tab acak.
  */
-async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, taskId = null }) {
+async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, taskId = null, hash = null }) {
   // Retry policy: 1x retry dengan delay 2s untuk NETWORK/timeout errors.
   // Tidak retry untuk ``accepted=false`` dari server (engine reject = final).
   // Backend sekarang sudah ada watchdog 25s di process_upload, jadi
@@ -464,6 +545,52 @@ async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, ta
       (uploadMs / 1000).toFixed(2),
       err.message,
     )
+
+    // Error jaringan / server down → file masih aman di RAM, simpan ke
+    // antrean offline (IndexedDB) supaya tidak hilang dan dikirim ulang
+    // otomatis begitu koneksi kembali.
+    if (isTransientError(err) && blob) {
+      const queued = await enqueue({
+        blob,
+        filename,
+        mimeType: blob.type || mimeType,
+        url,
+        hash,
+        source: "auto",
+      })
+      await pruneQueue(cfg.queueMaxItems)
+      console.log(
+        "[EXT] masuk antrean offline  id=%s  duplicate=%s",
+        queued.id, queued.duplicate,
+      )
+      await recordUpload(
+        {
+          filename,
+          url,
+          status: "queued",
+          reason: "Menunggu koneksi — akan dikirim ulang otomatis.",
+          ts: Date.now(),
+          queueId: queued.id,
+        },
+        "queued",
+      )
+      await updateBadge()
+      if (cfg.showNotifications) {
+        notify(
+          "Menunggu koneksi",
+          `${filename} — disimpan di antrean offline, dikirim ulang otomatis.`,
+          "warn",
+        )
+        notifyTabOverlay({
+          id,
+          filename,
+          status: "queued",
+          message: "Menunggu koneksi — masuk antrean offline.",
+        }, tabId)
+      }
+      return { ok: false, status: "queued", reason: err.message, queueId: queued.id }
+    }
+
     await recordUpload(
       {
         filename,
@@ -499,6 +626,9 @@ async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, ta
   // ── Hasil upload ───────────────────────────────────────────────────
   if (result.accepted) {
     const doc = result.dokumen
+    // Tandai fingerprint file supaya file identik berikutnya (mis. diunduh
+    // ulang dari portal lain) tidak terupload dua kali.
+    if (hash) await markHashSeen(hash)
     // Perbaikan: gunakan label_prediksi_nama sesuai schema DokumenOut backend
     const finalLabel = doc?.label_nama || doc?.label_prediksi_nama || "Tersimpan"
     const confPct = doc?.ocr_akurasi != null
@@ -527,13 +657,24 @@ async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, ta
       "archived",
     )
     if (cfg.showNotifications) {
-      const title = doc?.status === "PERLU_TINJAUAN"
+      // Ambang keyakinan lokal: dokumen yang keyakinannya di bawah
+      // ambang dianggap "perlu perhatian" walau server sudah storing.
+      const belowThreshold =
+        doc?.ocr_akurasi != null && doc.ocr_akurasi < (cfg.minConfidence ?? 0.5)
+      const needsReview = doc?.status === "PERLU_TINJAUAN" || belowThreshold
+      const title = needsReview
         ? `Perlu tinjauan · ${finalLabel}`
         : `✓ Tersimpan · ${finalLabel}`
       const body = confPct
         ? `${filename} (keyakinan ${confPct}%)`
         : filename
-      notify(title, body, "ok")
+      const buttons = needsReview
+        ? [{ title: "Buka" }, { title: "Tinjau" }]
+        : [{ title: "Buka Arsip Pintar" }]
+      notify(title, body, needsReview ? "warn" : "ok", buttons, {
+        path: needsReview ? "/unggah" : "/dokumen",
+        filename,
+      })
       notifyTabOverlay({
         id,
         filename: doc?.nama_file_asli || filename,
@@ -567,6 +708,10 @@ async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, ta
     entryStatus,
   )
 
+  // Dokumen yang ditolak AI sudah "pernah ditemukan" — jangan kirim
+  // file identik lagi, hasilnya pasti sama.
+  if (entryStatus === "ignored" && hash) await markHashSeen(hash)
+
   if (cfg.showNotifications) {
     if (isTechnicalFailure) {
       notify("Arsip Gagal", `${filename} — ${reasonText}`, "err")
@@ -583,6 +728,157 @@ async function runArchive({ blob, filename, mimeType, url, cfg, tabId = null, ta
   }
 
   return { ok: false, status: entryStatus, reason: reasonText }
+}
+
+// ─── Antrean offline ─────────────────────────────────────────────────────
+/**
+ * Apakah error ini "sementara" (jaringan/timeout/server busy) sehingga
+ * layak dicoba ulang nanti?
+ *
+ * Error 4xx (401 API key salah, 413 file kegedean, 422 tidak valid)
+ * TIDAK sementara — file itu akan gagal terus, jadi jangan mengabadikan
+ * antrean.
+ */
+function isTransientError(err) {
+  const status = err?.status
+  if (typeof status === "number") {
+    if (status === 408 || status === 425 || status === 429) return true
+    if (status >= 500) return true
+    if (status >= 400) return false
+  }
+  const msg = String(err?.message || "")
+  return /Failed to fetch|NetworkError|network|timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|524|502|503|504|abort/i.test(
+    msg,
+  )
+}
+
+/**
+ * Upload satu entri antrean offline.
+ *
+ * Return { ok, status: "archived"|"ignored"|"failed"|"queued", reason? }
+ *   - "queued" → error sementara (jaringan), entri TETAP di antrean.
+ */
+async function uploadQueueItem(item, cfg) {
+  let result
+  try {
+    result = await uploadExtensionFile({
+      baseUrl: cfg.backendBaseUrl,
+      apiKey: cfg.apiKey,
+      blob: item.blob,
+      filename: item.filename,
+      mimeType: item.mimeType,
+    })
+  } catch (err) {
+    if (isTransientError(err)) {
+      // Masih offline — entri tetap di antrean, coba lagi nanti.
+      await updateItem(item.id, {
+        attempts: (item.attempts || 0) + 1,
+        lastError: err.message,
+      })
+      return { ok: false, status: "queued", reason: err.message, transient: true }
+    }
+    // Error permanen (API key salah dsb) — buang dari antrean dan catat.
+    await deleteItem(item.id)
+    await recordUpload(
+      {
+        filename: item.filename,
+        url: item.url,
+        status: "failed",
+        reason: err.message,
+        ts: Date.now(),
+      },
+      "failed",
+    )
+    return { ok: false, status: "failed", reason: err.message }
+  }
+
+  // Server menerima (atau menolak secara final) file ini.
+  await deleteItem(item.id)
+  if (result.accepted) {
+    const doc = result.dokumen
+    const label = doc?.label_nama || doc?.label_prediksi_nama || "Tersimpan"
+    if (item.hash) await markHashSeen(item.hash)
+    await recordUpload(
+      {
+        filename: doc?.nama_file_asli || item.filename,
+        url: item.url,
+        status: "archived",
+        reason: null,
+        label,
+        confidence: doc?.ocr_akurasi,
+        documentId: doc?.id,
+        statusFinal: doc?.status,
+        ts: Date.now(),
+      },
+      "archived",
+    )
+    return { ok: true, status: "archived", doc, label }
+  }
+
+  const reason = result.reason || "Dokumen tidak termasuk kategori akademik."
+  await recordUpload(
+    {
+      filename: item.filename,
+      url: item.url,
+      status: "ignored",
+      reason,
+      ts: Date.now(),
+    },
+    "ignored",
+  )
+  return { ok: false, status: "ignored", reason }
+}
+
+/**
+ * Kirim semua file yang tertahan di antrean offline.
+ *
+ * Dipanggil dari alarm (setiap menit), dari tombol "Kirim ulang" di
+ * popup, dan setelah batch upload. Kalau jaringan masih mati, proses
+ * berhenti di file pertama yang gagal dan sisanya menunggu giliran.
+ */
+async function processQueue() {
+  const cfg = await loadConfig()
+  if (!cfg.apiKey) return { processed: 0, remaining: 0 }
+
+  const items = await listQueue()
+  if (!items.length) {
+    await updateBadge()
+    return { processed: 0, remaining: 0 }
+  }
+
+  console.log("[EXT] proses antrean offline: %d file", items.length)
+  let processed = 0
+
+  for (const item of items) {
+    const res = await uploadQueueItem(item, cfg)
+    if (res.transient) {
+      console.warn("[EXT] antrean tertunda (masih offline): %s", res.reason)
+      break
+    }
+    processed++
+    if (res.status === "archived" && cfg.showNotifications) {
+      notify("✓ Tersimpan · Antrean offline", `${item.filename} — ${res.label}`, "ok")
+    }
+  }
+
+  await updateBadge()
+  const remaining = await countQueue()
+  return { processed, remaining }
+}
+
+/**
+ * Perbarui badge ikon extension dengan jumlah file yang masih tertahan
+ * di antrean offline.
+ */
+async function updateBadge() {
+  try {
+    const n = await countQueue()
+    const text = n > 0 ? String(n) : ""
+    await chrome.action.setBadgeText({ text })
+    await chrome.action.setBadgeBackgroundColor({ color: "#b45309" })
+  } catch (_) {
+    /* badge tidak didukung di beberapa konteks */
+  }
 }
 
 // ─── Capture dari URL (context menu / omni-box / popup) ─────────────────
@@ -620,6 +916,14 @@ async function handleCaptureUrl(rawUrl, tabId = null) {
     return
   }
 
+  // Aturan domain berlaku juga untuk capture manual.
+  const verdict = evaluateDomain(url, cfg.domainRules)
+  if (verdict.action === "deny") {
+    console.log("[EXT] capture skip: domain rule  reason=%s", verdict.reason)
+    notify("URL tidak diarsipkan", verdict.reason, "err")
+    return
+  }
+
   // Satu task ID untuk seluruh alur — toast di tab berubah status
   // (mengambil → memproses → selesai) alih-alih menumpuk toast baru.
   const taskId = `cap-${Date.now()}`
@@ -647,6 +951,24 @@ async function handleCaptureUrl(rawUrl, tabId = null) {
     result.filename, result.blob.size, result.mimeType,
   )
 
+  // Dedupe berbasis fingerprint isi file.
+  const hash = await sha256Hex(result.blob)
+  if ((await findByHash(hash)) || (await isHashSeen(hash))) {
+    console.log("[EXT] capture skip: duplikat  url=%s", url)
+    await recordUpload(
+      {
+        filename: result.filename,
+        url,
+        status: "duplicate",
+        reason: "File identik sudah pernah diarsipkan.",
+        ts: Date.now(),
+      },
+      "duplicate",
+    )
+    notify("Sudah ada", `${result.filename} identik dengan file yang sudah diarsipkan.`, "warn")
+    return
+  }
+
   const outcome = await runArchive({
     blob: result.blob,
     filename: result.filename,
@@ -655,6 +977,7 @@ async function handleCaptureUrl(rawUrl, tabId = null) {
     cfg,
     tabId,
     taskId,
+    hash,
   })
 
   console.log(
@@ -778,31 +1101,88 @@ function stripOmniboxKeyword(text) {
  * untuk case paling penting (sukses upload) kita juga render banner
  * in-popup — lihat ``popup.js::render()``.
  */
-function notify(title, body, kind = "ok") {
+/**
+ * Metadata notifikasi yang masih hidup → konteks (nama file, url).
+ * Dipakai saat user mengeklik notifikasi atau tombolnya.
+ */
+const notificationMeta = new Map()
+
+/**
+ * Buka halaman web Arsip Pintar di tab baru.
+ * `path` relatif terhadap origin backend, mis. "/dokumen" atau "/unggah".
+ */
+async function openWebApp(path = "/dokumen") {
+  const cfg = await loadConfig()
+  const base = (cfg.backendBaseUrl || "").replace(/\/+$/, "")
+  if (!base) return
+  try {
+    await chrome.tabs.create({ url: `${base}${path}` })
+  } catch (err) {
+    console.warn("[EXT] gagal membuka web app:", err)
+  }
+}
+
+/**
+ * Buat notifikasi Chrome. ``kind`` menentukan icon:
+ *   - "ok"  → sukses upload
+ *   - "err" → gagal
+ *   - "warn"→ perlu tinjauan / antrean offline
+ *
+ * ``buttons`` maksimal 2 tombol (limit Chrome). Tombol yang diberikan
+ * akan membuka web app — karena action yang butuh JWT (mis. konfirmasi
+ * label) tidak bisa dilakukan dari extension yang memakai API key.
+ *
+ * Karena notifikasi OS butuh permission dan sering dinonaktifkan user,
+ * untuk case paling penting (sukses upload) kita juga render banner
+ * in-popup — lihat ``popup.js::render()``.
+ */
+function notify(title, body, kind = "ok", buttons = [], meta = null) {
   const iconMap = {
     ok: "icons/icon-128.png",
     err: "icons/icon-128.png",
     warn: "icons/icon-128.png",
   }
   try {
-    chrome.notifications.create(
-      {
-        type: "basic",
-        iconUrl: iconMap[kind] || iconMap.ok,
-        title,
-        message: body || "",
-        silent: kind === "ok", // silent untuk sukses supaya tidak berisik saat batch
-      },
-      (notifId) => {
-        // Auto-clear setelah 5 detik supaya tidak numpuk di notification center.
-        if (chrome.runtime.lastError) return
-        setTimeout(() => chrome.notifications.clear(notifId, () => {}), 5000)
-      },
-    )
+    const options = {
+      type: "basic",
+      iconUrl: iconMap[kind] || iconMap.ok,
+      title,
+      message: body || "",
+      silent: kind === "ok", // silent untuk sukses supaya tidak berisik saat batch
+    }
+    if (buttons && buttons.length) options.buttons = buttons.slice(0, 2)
+
+    chrome.notifications.create(options, (notifId) => {
+      // Auto-clear supaya tidak numpuk di notification center.
+      if (chrome.runtime.lastError) return
+      if (meta) notificationMeta.set(notifId, meta)
+      const ttl = kind === "ok" ? 5000 : 12000
+      setTimeout(() => {
+        chrome.notifications.clear(notifId, () => {})
+        notificationMeta.delete(notifId)
+      }, ttl)
+    })
   } catch (err) {
     console.warn("[EXT] notification failed:", err)
   }
 }
+
+// Klik notifikasi → buka Arsip Pintar.
+chrome.notifications.onClicked.addListener((notifId) => {
+  const meta = notificationMeta.get(notifId)
+  notificationMeta.delete(notifId)
+  openWebApp(meta?.path || "/dokumen")
+})
+
+// Klik tombol notifikasi.
+//   index 0 → buka daftar dokumen
+//   index 1 → buka antrean "perlu ditinjau" (konfirmasi label dilakukan
+//              di web app, karena endpoint konfirmasi butuh JWT)
+chrome.notifications.onButtonClicked.addListener((notifId, buttonIndex) => {
+  const meta = notificationMeta.get(notifId)
+  notificationMeta.delete(notifId)
+  openWebApp(buttonIndex === 1 ? "/unggah" : meta?.path || "/dokumen")
+})
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 /**
@@ -823,7 +1203,7 @@ function preFilterMime(mimeType) {
 }
 
 // ─── Message router (popup → background) ────────────────────────────────
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return
 
   if (msg.type === "AP_TEST_CONNECTION") {
@@ -842,7 +1222,140 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "AP_GET_STATUS") {
     ;(async () => {
       const cfg = await loadConfig()
-      sendResponse({ ok: true, config: cfg })
+      const queued = await countQueue()
+      sendResponse({ ok: true, config: cfg, queued })
+    })()
+    return true
+  }
+
+  if (msg.type === "AP_QUEUE_LIST") {
+    ;(async () => {
+      try {
+        const items = await listQueue()
+        // Blob tidak bisa diserialisasi lewat messaging — kirim
+        // metadata saja.
+        const meta = items.map((it) => ({
+          id: it.id,
+          filename: it.filename,
+          size: it.size,
+          url: it.url,
+          createdAt: it.createdAt,
+          attempts: it.attempts || 0,
+          lastError: it.lastError || null,
+        }))
+        sendResponse({ ok: true, items: meta })
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  if (msg.type === "AP_QUEUE_RETRY") {
+    ;(async () => {
+      try {
+        const res = await processQueue()
+        sendResponse({ ok: true, ...res })
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  if (msg.type === "AP_QUEUE_CLEAR") {
+    ;(async () => {
+      try {
+        await clearQueue()
+        await updateBadge()
+        sendResponse({ ok: true })
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  // Dipanggil setelah popup|enqueue batch file ke IndexedDB.
+  if (msg.type === "AP_PROCESS_QUEUE") {
+    ;(async () => {
+      try {
+        const res = await processQueue()
+        sendResponse({ ok: true, ...res })
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  // Upload satu entri antrean (dipakai popup untuk upload massal).
+  // Blob-nya sudah ada di IndexedDB — jadi tidak perlu diserialisasi
+  // lewat messaging.
+  if (msg.type === "AP_UPLOAD_QUEUE_ITEM") {
+    ;(async () => {
+      try {
+        const cfg = await loadConfig()
+        const item = await getItem(msg.id)
+        if (!item) {
+          sendResponse({ ok: false, error: "Item antrean tidak ditemukan" })
+          return
+        }
+        const res = await uploadQueueItem(item, cfg)
+        await updateBadge()
+        sendResponse({ ok: true, ...res })
+      } catch (err) {
+        console.error("[EXT] upload queue item error:", err)
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  // Dari content script pemindai halaman portal.
+  if (msg.type === "AP_SCANNER_CAPTURE") {
+    ;(async () => {
+      try {
+        const tabId = sender?.tab?.id ?? msg.tabId ?? null
+        await handleCaptureUrl(msg.url, tabId)
+        sendResponse({ ok: true })
+      } catch (err) {
+        console.error("[EXT] scanner capture error:", err)
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  // Data sisi server untuk popup: kuota + antrian perlu tinjauan.
+  if (msg.type === "AP_SERVER_INFO") {
+    ;(async () => {
+      const cfg = await loadConfig()
+      if (!cfg.apiKey) {
+        sendResponse({ ok: false, error: "API key belum diisi" })
+        return
+      }
+      try {
+        const [storage, review] = await Promise.all([
+          fetchStorageStat({ baseUrl: cfg.backendBaseUrl, apiKey: cfg.apiKey }).catch(
+            () => null,
+          ),
+          fetchReviewQueue({ baseUrl: cfg.backendBaseUrl, apiKey: cfg.apiKey }).catch(
+            () => null,
+          ),
+        ])
+        sendResponse({ ok: true, storage, review })
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message })
+      }
+    })()
+    return true
+  }
+
+  if (msg.type === "AP_OPEN_WEB") {
+    ;(async () => {
+      await openWebApp(msg.path || "/dokumen")
+      sendResponse({ ok: true })
     })()
     return true
   }
@@ -876,5 +1389,57 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     // Placeholder: kalau nanti mau prune recent uploads > 7 hari,
     // lakukan di sini. Saat ini no-op.
     console.log("[arsip-pintar] housekeeping tick")
+  }
+  if (alarm.name === "ap-queue-retry") {
+    // Kirim ulang file yang tertahan di antrean offline.
+    loadConfig()
+      .then((cfg) => {
+        if (!cfg.queueAutoRetry) return null
+        return processQueue()
+      })
+      .catch((err) => console.warn("[EXT] retry antrean gagal:", err))
+  }
+})
+
+// ─── Keyboard shortcut ──────────────────────────────────────────────────
+/**
+ * Shortcut didefinisikan di manifest.json (bagian "commands").
+ * Shortcut tidak butuh permission tambahan.
+ */
+chrome.commands?.onCommand.addListener(async (command) => {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
+
+  if (command === "archive-tab") {
+    if (!tab?.url) return
+    handleCaptureUrl(tab.url, tab.id ?? null).catch((err) =>
+      console.error("[EXT] shortcut archive-tab error:", err),
+    )
+    return
+  }
+
+  if (command === "scan-page") {
+    if (!tab?.id) return
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: "AP_SCANNER_TOGGLE" })
+    } catch (_) {
+      // Content script belum terpasang di tab ini (mis. halaman di-load
+      // sebelum extension aktif) — inject manual lalu kirim ulang.
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ["src/scanner.js"],
+        })
+        await chrome.tabs.sendMessage(tab.id, { type: "AP_SCANNER_TOGGLE" })
+      } catch (err) {
+        console.warn("[EXT] shortcut scan-page gagal:", err.message)
+      }
+    }
+    return
+  }
+
+  if (command === "retry-queue") {
+    processQueue()
+      .then((r) => console.log("[EXT] shortcut retry-queue:", r))
+      .catch((err) => console.warn("[EXT] retry queue gagal:", err))
   }
 })

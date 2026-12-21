@@ -138,3 +138,62 @@ async function safeReadBody(res) {
     return ""
   }
 }
+
+/**
+ * Ambil statistik penyimpanan (kuota terpakai) user.
+ * Dipakai popup untuk menampilkan barra kuota.
+ */
+export async function fetchStorageStat({ baseUrl, apiKey }) {
+  if (!apiKey) throw new Error("API key belum diisi")
+  const url = buildUrl(baseUrl, `${API_PREFIX}/dashboard/storage`)
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}` },
+  })
+  if (!res.ok) {
+    const body = await safeReadBody(res)
+    throw new Error(`HTTP ${res.status}: ${body || res.statusText}`)
+  }
+  return await res.json()
+}
+
+/**
+ * Ambil antrian dokumen yang perlu ditinjau user.
+ *
+ * CATATAN: endpoint konfirmasi-label di backend hanya menerima JWT
+ * (butuh login web), bukan API key. Jadi extension hanya bisa
+ * MENAMPILKAN antrian ini — konfirmasi dilakukan user di web app.
+ */
+export async function fetchReviewQueue({ baseUrl, apiKey }) {
+  if (!apiKey) throw new Error("API key belum diisi")
+  const url = buildUrl(baseUrl, `${API_PREFIX}/dokumen/perlu-tinjauan`)
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}` },
+  })
+  if (!res.ok) {
+    const body = await safeReadBody(res)
+    throw new Error(`HTTP ${res.status}: ${body || res.statusText}`)
+  }
+  return await res.json()
+}
+
+/**
+ * Daftar dokumen terbaru milik user (riwayat di sisi server).
+ */
+export async function fetchRecentDocuments({ baseUrl, apiKey, limit = 10 }) {
+  if (!apiKey) throw new Error("API key belum diisi")
+  const url = buildUrl(
+    baseUrl,
+    `${API_PREFIX}/dokumen?limit=${Math.min(limit, 50)}`,
+  )
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}` },
+  })
+  if (!res.ok) {
+    const body = await safeReadBody(res)
+    throw new Error(`HTTP ${res.status}: ${body || res.statusText}`)
+  }
+  return await res.json()
+}

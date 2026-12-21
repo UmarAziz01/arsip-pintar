@@ -100,6 +100,135 @@
         </label>
       </section>
 
+      <!-- Aturan domain: controlling situs mana yang boleh auto-archive -->
+      <section class="ap-card">
+        <h2 class="ap-card-title">
+          <ion-icon name="shield-checkmark-outline" style="vertical-align:middle;margin-right:6px;"></ion-icon>Aturan Domain
+        </h2>
+        <p class="ap-card-help">
+          Tentukan situs mana yang boleh diawasi otomatis. Aturan
+          <strong>blokir</strong> selalu menang atas <strong>daftar putih</strong>.
+          Format: satu domain per baris, wildcard <code>*.domain.id</code> didukung.
+        </p>
+
+        <div class="ap-field">
+          <span class="ap-field-label">Mode</span>
+          <label class="ap-check">
+            <input type="radio" name="rule-mode" id="rule-mode-all" value="all" />
+            <span>
+              <strong>Semua domain</strong>
+              <small>Semua PDF yang diunduh otomatis diarsipkan.</small>
+            </span>
+          </label>
+          <label class="ap-check">
+            <input type="radio" name="rule-mode" id="rule-mode-allowlist" value="allowlist" />
+            <span>
+              <strong>Hanya daftar putih</strong>
+              <small>Hanya domain yang dicantumkan yang diawasi.</small>
+            </span>
+          </label>
+        </div>
+
+        <label class="ap-field">
+          <span class="ap-field-label">Daftar putih</span>
+          <textarea
+            id="inp-allow"
+            class="ap-input ap-textarea"
+            rows="4"
+            spellcheck="false"
+            placeholder="portal.sinf-uinsa.ac.id&#10;*.sinflab.my.id"
+          ></textarea>
+          <span class="ap-field-hint">
+            Contoh: <code>portal.sinf-uinsa.ac.id</code> atau
+            <code>*.sinflab.my.id</code> (menakup subdomain).
+          </span>
+        </label>
+
+        <label class="ap-field">
+          <span class="ap-field-label">Daftar blokir</span>
+          <textarea
+            id="inp-deny"
+            class="ap-input ap-textarea"
+            rows="3"
+            spellcheck="false"
+            placeholder="drive.google.com&#10;docs.google.com"
+          ></textarea>
+          <span class="ap-field-hint">
+            File dari domain ini tidak akan dibaca atau diarsipkan.
+          </span>
+        </label>
+      </section>
+
+      <section class="ap-card">
+        <h2 class="ap-card-title">
+          <ion-icon name="sparkles-outline" style="vertical-align:middle;margin-right:6px;"></ion-icon>Fitur Lanjutan
+        </h2>
+
+        <label class="ap-check">
+          <input type="checkbox" id="inp-scanner" />
+          <span>
+            <strong>Pemindai halaman portal</strong>
+            <small>
+              Cari dokumen di halaman yang tidak diunduh sebagai file
+              (tautan PDF, iframe, halaman cetak), lalu arsipkan lewat panel.
+            </small>
+          </span>
+        </label>
+
+        <label class="ap-check">
+          <input type="checkbox" id="inp-scanner-auto" />
+          <span>
+            <strong>Panel pemindai langsung terbuka</strong>
+            <small>
+              Tampilkan panel kandidat begitu ditemukan, tanpa perlu klik ikon.
+            </small>
+          </span>
+        </label>
+
+        <label class="ap-check">
+          <input type="checkbox" id="inp-queue-retry" />
+          <span>
+            <strong>Kirim ulang antrean offline otomatis</strong>
+            <small>
+              File yang gagal dikirim karena koneksi putus dicoba ulang
+              setiap menit.
+            </small>
+          </span>
+        </label>
+
+        <label class="ap-field">
+          <span class="ap-field-label">Batas antrean offline</span>
+          <input
+            type="number"
+            id="inp-queue-max"
+            class="ap-input"
+            min="1"
+            max="500"
+            step="1"
+          />
+          <span class="ap-field-hint">
+            Jumlah file maksimum yang ditahan di antrean lokal. File terlama
+            dibuang lebih dulu.
+          </span>
+        </label>
+
+        <label class="ap-field">
+          <span class="ap-field-label">Ambang keyakinan label</span>
+          <input
+            type="number"
+            id="inp-confidence"
+            class="ap-input"
+            min="0"
+            max="1"
+            step="0.05"
+          />
+          <span class="ap-field-hint">
+            Dokumen dengan keyakinan klasifikasi di bawah nilai ini ditandai
+            sebagai “perlu ditinjau” (0 = semua, 1 = hanya yang sangat yakin).
+          </span>
+        </label>
+      </section>
+
       <!-- Bagian Tentang: diisi dinamis dari manifest oleh options.js -->
       <section class="ap-card" id="about-card">
         <h2 class="ap-card-title">

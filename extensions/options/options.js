@@ -13,6 +13,7 @@
 
 import { loadConfig, saveConfig, clearApiKey } from "../src/storage.js"
 import { testConnection } from "../src/api.js"
+import { normalizeRules } from "../src/rules.js"
 
 const $ = (sel) => document.querySelector(sel)
 
@@ -27,6 +28,16 @@ const els = {
   btnReset:      $("#btn-reset"),
   statusBox:     $("#status-box"),
   aboutDl:       $("#about-dl"),
+  // ── v1.2 ────────────────────────────────────────────────
+  ruleModeAll:      $("#rule-mode-all"),
+  ruleModeAllowlist: $("#rule-mode-allowlist"),
+  inpAllow:      $("#inp-allow"),
+  inpDeny:       $("#inp-deny"),
+  inpScanner:    $("#inp-scanner"),
+  inpScannerAuto:$("#inp-scanner-auto"),
+  inpQueueRetry: $("#inp-queue-retry"),
+  inpQueueMax:   $("#inp-queue-max"),
+  inpConfidence: $("#inp-confidence"),
 }
 
 let apiKeyRevealed = false
@@ -100,6 +111,18 @@ async function load() {
   els.inpApiKey.value          = cfg.apiKey
   els.inpAutoArchive.checked   = cfg.autoArchive
   els.inpNotif.checked         = cfg.showNotifications
+
+  const rules = normalizeRules(cfg.domainRules)
+  if (rules.mode === "allowlist") els.ruleModeAllowlist.checked = true
+  else els.ruleModeAll.checked = true
+  els.inpAllow.value           = rules.allow.join("\n")
+  els.inpDeny.value            = rules.deny.join("\n")
+
+  els.inpScanner.checked       = cfg.scannerEnabled
+  els.inpScannerAuto.checked   = cfg.scannerAutoOpen
+  els.inpQueueRetry.checked    = cfg.queueAutoRetry
+  els.inpQueueMax.value        = String(cfg.queueMaxItems)
+  els.inpConfidence.value      = String(cfg.minConfidence)
 }
 
 function toggleKeyVisibility() {
@@ -141,7 +164,29 @@ async function save() {
     apiKey,
     autoArchive:       els.inpAutoArchive.checked,
     showNotifications: els.inpNotif.checked,
+    domainRules: normalizeRules({
+      mode: els.ruleModeAllowlist.checked ? "allowlist" : "all",
+      allow: els.inpAllow.value,
+      deny: els.inpDeny.value,
+    }),
+    scannerEnabled:  els.inpScanner.checked,
+    scannerAutoOpen: els.inpScannerAuto.checked,
+    queueAutoRetry:  els.inpQueueRetry.checked,
+    queueMaxItems:   clampInt(els.inpQueueMax.value, 1, 500, 50),
+    minConfidence:   clampFloat(els.inpConfidence.value, 0, 1, 0.5),
   })
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = Number.parseInt(value, 10)
+  if (Number.isNaN(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
+function clampFloat(value, min, max, fallback) {
+  const n = Number.parseFloat(value)
+  if (Number.isNaN(n)) return fallback
+  return Math.min(max, Math.max(min, n))
 }
 
 async function testConn() {
@@ -182,8 +227,16 @@ async function resetAll() {
       archivedCount: 0,
       ignoredCount:  0,
       failedCount:   0,
+      queuedCount:   0,
+      duplicateCount:0,
       lastReset:     Date.now(),
     },
+    domainRules: { mode: "all", allow: [], deny: [] },
+    scannerEnabled: true,
+    scannerAutoOpen: true,
+    queueAutoRetry: true,
+    queueMaxItems: 50,
+    minConfidence: 0.5,
   })
   await load()
   showStatus("Semua data telah dihapus.", "ok")

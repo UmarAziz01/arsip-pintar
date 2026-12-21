@@ -61,6 +61,74 @@
         </button>
       </section>
 
+      <section class="ap-section ap-quota" id="quota-section" hidden>
+        <div class="ap-section-head">
+          <h2 class="ap-section-title">Kuota Penyimpanan</h2>
+          <span class="ap-quota-num" id="quota-text">—</span>
+        </div>
+        <div class="ap-quota-bar">
+          <div class="ap-quota-fill" id="quota-fill"></div>
+        </div>
+      </section>
+
+      <section class="ap-section" id="batch-section" hidden>
+        <div class="ap-section-head">
+          <h2 class="ap-section-title">Upload Massal</h2>
+        </div>
+        <p class="ap-hint">
+          Pilih beberapa PDF sekaligus. File dikirim berurutan; yang gagal
+          otomatis masuk antrean offline.
+        </p>
+        <input
+          type="file"
+          id="batch-input"
+          class="ap-file"
+          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.tiff"
+          multiple
+        />
+        <div class="ap-batch-progress" id="batch-progress" hidden>
+          <div class="ap-progress-label" id="batch-label"></div>
+          <div class="ap-quota-bar">
+            <div class="ap-quota-fill ap-quota-fill--blue" id="batch-fill"></div>
+          </div>
+        </div>
+        <p class="ap-hint ap-hint--error" id="batch-error" hidden></p>
+      </section>
+
+      <section class="ap-section" id="queue-section" hidden>
+        <div class="ap-section-head">
+          <h2 class="ap-section-title">
+            Antrean Offline
+            <span class="ap-pill" id="queue-count">0</span>
+          </h2>
+          <span class="ap-queue-actions">
+            <button class="ap-link" id="btn-queue-retry" type="button">
+              Kirim ulang
+            </button>
+            <button class="ap-link" id="btn-queue-clear" type="button">
+              Kosongkan
+            </button>
+          </span>
+        </div>
+        <ul class="ap-queue" id="queue-list"></ul>
+      </section>
+
+      <section class="ap-section" id="review-section" hidden>
+        <div class="ap-section-head">
+          <h2 class="ap-section-title">
+            Perlu Ditinjau
+            <span class="ap-pill ap-pill--warn" id="review-count">0</span>
+          </h2>
+          <button class="ap-link" id="btn-review-open" type="button">
+            Buka web
+          </button>
+        </div>
+        <ul class="ap-queue" id="review-list"></ul>
+        <p class="ap-hint" id="review-hint" hidden>
+          Label final dipilih di aplikasi web (butuh login, bukan kunci API).
+        </p>
+      </section>
+
       <section class="ap-section" id="capture-section" hidden>
         <div class="ap-section-head">
           <h2 class="ap-section-title">Arsipkan dari URL</h2>

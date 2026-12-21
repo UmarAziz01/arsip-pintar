@@ -75,6 +75,17 @@ export const BLOCKED_MIMES = [
   "application/x-iso9660-image",
 ]
 
+// MIME yang SEBENARNYA didukung server tapi belum termasuk daftar di
+// atas. Backend (app/core/archive_engine.py) hanya menerima PDF, PNG,
+// JPEG, WEBP, BMP, dan TIFF — jadi GIF tidak bisa diklasifikasi dan
+// akan ditolak diam-diam. Kita tolak lebih awal di sisi extension
+// supaya tidak buang bandwidth.
+//
+// Lihat: backend/app/core/archive_engine.py::ALLOWED_UPLOAD_MIMES
+export const UNSUPPORTED_MIMES = [
+  "image/gif",
+]
+
 // Ekstensi file yang boleh di-archive ketika Content-Type dari server
 // tidak akurat (mis. server kirim application/octet-stream untuk PDF).
 export const ALLOWED_EXTENSIONS = [
@@ -82,7 +93,6 @@ export const ALLOWED_EXTENSIONS = [
   ".png",
   ".jpg",
   ".jpeg",
-  ".gif",
   ".webp",
   ".bmp",
   ".tiff",
@@ -150,7 +160,32 @@ export const STORAGE_KEYS = {
   showNotifications: "ap.showNotifications",
   recentUploads: "ap.recentUploads", // array {filename, status, ts, reason?}
   stats: "ap.stats", // { archivedCount, ignoredCount, failedCount, lastReset }
+  // ── Upgrade v1.2 ──────────────────────────────────────────────
+  domainRules: "ap.domainRules", // { mode: "all"|"allowlist", allow: [], deny: [] }
+  minConfidence: "ap.minConfidence", // number 0..1 — ambang keyakinan label
+  scannerEnabled: "ap.scannerEnabled", // nyalakan pemindai halaman portal
+  scannerAutoOpen: "ap.scannerAutoOpen", // panel langsung terbuka saat ada kandidat
+  queueAutoRetry: "ap.queueAutoRetry", // retry otomatis antrean offline
+  queueMaxItems: "ap.queueMaxItems", // batas jumlah file di antrean
+  recentHashes: "ap.recentHashes", // [{hash, ts}] — deteksi duplikat
 }
+
+// Default aturan domain: semua domain boleh, tidak ada yang diblokir.
+export const DEFAULT_DOMAIN_RULES = {
+  mode: "all",
+  allow: [],
+  deny: [],
+}
+
+// Default ambang keyakinan. Di bawah nilai ini dokumen dianggap
+// "perlu perhatian" even Though server tetap classifying sendiri.
+export const DEFAULT_MIN_CONFIDENCE = 0.5
+
+// Default jumlah maksimum file yang ditahan di antrean offline.
+export const DEFAULT_QUEUE_MAX_ITEMS = 50
+
+// Jumlah hash (fingerprint file) yang disimpan untuk deteksi duplikat.
+export const MAX_RECENT_HASHES = 500
 
 // Maksimum entri recent uploads yang disimpan lokal (untuk UI popup).
 export const MAX_RECENT_UPLOADS = 30
@@ -212,6 +247,7 @@ export function isAllowedFile({ mimeType, filename, url }) {
   //    file semacam ini tidak boleh dibaca sama sekali, bukan sekadar
   //    "tidak termasuk whitelist".
   if (BLOCKED_MIMES.includes(m)) return false
+  if (UNSUPPORTED_MIMES.includes(m)) return false
   if (isBlockedExtension(filename) || isBlockedExtension(url)) return false
 
   // 1. MIME eksplisit di whitelist → langsung accept.

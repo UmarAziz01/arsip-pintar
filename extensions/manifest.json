@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Arsip Pintar - Auto Archive",
   "short_name": "Arsip Pintar",
-  "version": "1.1.0",
-  "description": "Arsip dokumen akademik (KRS, KHS, Sertifikat, Transkrip) ke Arsip Pintar: otomatis tangkap saat diunduh, atau simpan dari URL lewat klik-kanan / address bar. Seluruh file diproses dengan OCR + klasifikasi IndoBERT sebelum disimpan.",
+  "version": "1.2.0",
+  "description": "Arsip dokumen akademik (KRS, KHS, Sertifikat, Transkrip) ke Arsip Pintar: tangkap saat diunduh, simpan dari URL, pindai halaman portal, plus antrean offline & deteksi duplikat. Seluruh file diproses dengan OCR + klasifikasi IndoBERT sebelum disimpan.",
   "author": "IS Capstone 2026",
   "minimum_chrome_version": "116",
 
@@ -68,8 +68,42 @@
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/scanner.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ],
+
+  "commands": {
+    "archive-tab": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+A",
+        "mac": "Command+Shift+A"
+      },
+      "description": "Arsipkan dokumen dari tab aktif"
+    },
+    "scan-page": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+S",
+        "mac": "Command+Shift+S"
+      },
+      "description": "Pindai halaman aktif untuk dokumen"
+    },
+    "retry-queue": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+U",
+        "mac": "Command+Shift+U"
+      },
+      "description": "Kirim ulang antrean offline"
+    }
+  },
 
   "host_permissions": [
     "https://arsippintar.sinflab.my.id/*",

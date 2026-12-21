@@ -66,6 +66,9 @@ from app.core.minio import (
     presigned_get_url,
     stream_object,
 )
+from app.modules.gdrive.service import move_document as gdrive_move_document
+from app.modules.gdrive.service import schedule_mirror as schedule_drive_mirror
+from app.modules.gdrive.service import trash_document as gdrive_trash_document
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -616,6 +619,18 @@ async def upload_web(
         semester=semester_user,
     )
     await db.commit()
+
+    # Mirror ke Google Drive user (best-effort, di background).
+    schedule_drive_mirror(
+        user_id=user_uuid,
+        object_key=result.object_key,
+        file_name=doc.nama_file_sistem or filename,
+        label=result.label,
+        data=result.compressed_bytes or b"",
+        content_type=result.content_type,
+        id_dokumen=doc.id,
+    )
+
     return DokumenUploadResponse(
         dokumen=await _dokumen_to_pydantic(db, doc.id),
         compressed_size=result.compressed_size,
@@ -786,6 +801,17 @@ async def upload_extension(
     await db.commit()
     t_db = time.perf_counter() - t_db_start
 
+    # Mirror ke Google Drive user (best-effort, di background).
+    schedule_drive_mirror(
+        user_id=user_uuid,
+        object_key=result.object_key,
+        file_name=doc.nama_file_sistem or filename,
+        label=result.label,
+        data=result.compressed_bytes or b"",
+        content_type=result.content_type,
+        id_dokumen=doc.id,
+    )
+
     doc_pydantic = await _dokumen_to_pydantic(db, doc.id)
     total_elapsed = time.perf_counter() - t_total_start
     logger.info(
@@ -905,6 +931,24 @@ async def konfirmasi_label(
             tags=payload.tags,
         )
     await db.commit()
+
+    # Kalau dokumen sudah tercermin ke Google Drive, pindahkan file-nya ke
+    # folder label final yang baru (mis. dari "KRS" ke "Transkrip").
+    if doc.path_minio:
+        try:
+            final_label = (
+                await db.execute(
+                    select(m.Label).where(m.Label.id_label == payload.id_label_final)
+                )
+            ).scalar_one_or_none()
+            if final_label is not None:
+                await gdrive_move_document(
+                    db, uuid.UUID(current.user_id), doc.path_minio, final_label.nama_label
+                )
+        except Exception:
+            # Masalah Google Drive tidak boleh menggagalkan konfirmasi label.
+            logger.warning("Gagal memindahkan file Google Drive saat konfirmasi label", exc_info=True)
+
     return await _dokumen_to_pydantic(db, doc_id)
 
 
@@ -989,6 +1033,14 @@ async def delete_dokumen(
     db: AsyncSession = Depends(get_db),
 ):
     """F-DOC-05: hard-delete permanen dari PostgreSQL, MinIO, dan pulihkan kuota."""
+    doc = await repo.get_dokumen(db, doc_id, uuid.UUID(current.user_id))
+    if doc and doc.path_minio:
+        # Buang juga salinan di Google Drive user.
+        try:
+            await gdrive_trash_document(db, uuid.UUID(current.user_id), doc.path_minio)
+        except Exception:
+            logger.warning("Gagal membuang file Google Drive saat hapus dokumen", exc_info=True)
+
     try:
         deleted = await repo.hard_delete_dokumen(db, doc_id, uuid.UUID(current.user_id))
     except MinioUnavailable as exc:

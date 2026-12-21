@@ -22,6 +22,7 @@ from app.core.minio import ensure_bucket
 from app.modules.dokumen.router import router as dokumen_router
 from app.modules.admin.router import router as admin_router
 from app.modules.sso.router import router as sso_router
+from app.modules.gdrive.router import router as gdrive_router
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ register_exception_handlers(app)
 app.include_router(dokumen_router, prefix="/api")
 # SSO memakai prefix "/api" yang sama dengan dokumen router.
 app.include_router(sso_router, prefix="/api")
+# Google Drive (per-user OAuth2 + mirror dokumen).
+app.include_router(gdrive_router, prefix="/api")
 # admin_router sudah prefix "/api/admin" — tidak boleh di-prefix lagi.
 app.include_router(admin_router)
 

@@ -430,7 +430,74 @@ Kalau **Auto-register** dimatikan, email yang belum punya akun lokal akan
 ditolak (403). Buat dulu user-nya di `/admin/users`, atau nyalakan lagi
 auto-register.
 
-## 13. Catatan produksi
+## 13. Google Drive (mirror dokumen per-user)
+
+Setiap dokumen yang tersimpan di MinIO **ikut disalin** ke Google Drive
+milik user tersebut:
+
+```
+My Drive / Arsip Pintar / KRS / <nama file>
+My Drive / Arsip Pintar / KHS / <nama file>
+My Drive / Arsip Pintar / Transkrip / <nama file>
+My Drive / Arsip Pintar / Sertifikat / <nama file>
+```
+
+Folder utama dan subfolder dibuat otomatis saat dokumen pertama dikirim.
+Kalau label final dokumen diganti, file-nya ikut dipindah ke folder yang
+sesuai. Dokumen yang dihapus juga dibuang dari Drive.
+
+### 13.1. Kenapa bukan API key
+
+Google Drive API **tidak bisa menulis file memakai API key** — API key
+hanya berlaku untuk akses data publik. Supaya file benar-benar masuk ke
+Drive milik user, dipakai **OAuth 2.0 Authorization Code** per-user: user
+klik "Hubungkan Google Drive" di halaman **Pengaturan**, menyetujui di
+Google, lalu refresh token-nya disimpan (terenkripsi) di database.
+
+### 13.2. Setup Google Cloud Console
+
+1. Buat project → aktifkan **Google Drive API**.
+2. **APIs & Services → Credentials → Create Credentials → OAuth client ID**
+   → tipe **Web application**.
+3. **Authorized redirect URI** (harus persis):
+   `https://arsippintar.sinflab.my.id/api/auth/google/callback`
+4. Salin **Client ID** dan **Client secret**.
+
+### 13.3. Environment variable
+
+```bash
+GOOGLE_DRIVE_ENABLED=true
+GOOGLE_CLIENT_ID=<client-id>.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=<client-secret>
+# Callback BACKEND — samakan dengan yang didaftarkan di Google Cloud Console.
+GOOGLE_REDIRECT_URI=https://arsippintar.sinflab.my.id/api/auth/google/callback
+GOOGLE_SCOPES=https://www.googleapis.com/auth/drive.file
+GOOGLE_DRIVE_ROOT_FOLDER=Arsip Pintar
+GOOGLE_DRIVE_MIRROR_ENABLED=true
+```
+
+> Scope `drive.file` = aplikasi hanya boleh mengakses file yang dibuat
+> aplikasi sendiri di Drive user tersebut.
+
+### 13.4. Migrasi database
+
+Feature ini memakai 3 tabel baru (`google_drive_tokens`,
+`google_drive_folders`, `google_drive_files`). Jalankan migrasi sebelum
+menyalakan fiturnya:
+
+```bash
+docker compose --env-file .env.docker exec backend alembic upgrade head
+```
+
+### 13.5. Pakai
+
+1. User login → **Pengaturan** → bagian **Google Drive** → **Hubungkan
+   Google Drive**.
+2. Setujui permintaan izin di halaman Google.
+3. Dokumen baru otomatis tersalin. Untuk dokumen lama, tekan
+   **Sinkronkan**.
+
+## 14. Catatan produksi
 
 1. **HTTPS termination** — compose ini serve HTTP. Untuk prod, taruh
    Cloudflare / nginx-proxy di depan dan propagasi `X-Forwarded-Proto`

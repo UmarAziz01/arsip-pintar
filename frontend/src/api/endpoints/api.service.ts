@@ -37,7 +37,7 @@
 import axios, { AxiosError } from "axios"
 import { api } from "../client"
 import { authApi } from "../authClient"
-import { BACKEND_CONFIG } from "../config"
+import { API_BASE_URL, BACKEND_CONFIG } from "../config"
 import { AUTH_COOKIE, writeCookie } from "@/lib/cookies"
 
 // ======================================================================
@@ -315,6 +315,74 @@ export interface SsoConfigUpdate {
   auto_register?: boolean
 }
 
+// ---- Google Drive ----
+export interface GoogleDriveStatus {
+  enabled: boolean
+  configured: boolean
+  connected: boolean
+  google_email: string | null
+  root_folder: string | null
+  folder_labels: string[]
+  synced_count: number
+  last_synced_at: string | null
+  api_key_present: boolean
+  api_key_valid: boolean | null
+  drive_api_enabled: boolean | null
+  api_key_message: string | null
+}
+
+export interface GoogleAuthorizeInfo {
+  configured: boolean
+  authorize_url: string | null
+  client_id: string | null
+  redirect_uri: string | null
+  scopes: string | null
+  api_key_valid: boolean | null
+  drive_api_enabled: boolean | null
+  message: string
+}
+
+export interface GoogleConnectTicket {
+  ticket: string
+  authorize_url_hint: string
+}
+
+export interface GoogleSyncResult {
+  total: number
+  synced: number
+  failed: number
+  skipped: number
+  message: string
+}
+
+export interface GDriveConfig {
+  enabled: boolean
+  ready: boolean
+  api_key_set: boolean
+  api_key_masked: string
+  client_id: string
+  client_secret_set: boolean
+  client_secret_masked: string
+  redirect_uri: string
+  scopes: string
+  root_folder: string
+  mirror_enabled: boolean
+  overridden_fields: string[]
+  config_file: string
+  has_file_override: boolean
+}
+
+export interface GDriveConfigUpdate {
+  enabled?: boolean
+  api_key?: string
+  client_id?: string
+  client_secret?: string
+  redirect_uri?: string
+  scopes?: string
+  root_folder?: string
+  mirror_enabled?: boolean
+}
+
 // ======================================================================
 // HELPERS
 // ======================================================================
@@ -414,6 +482,55 @@ export const apiService = {
     persistTokens(data)
     const user = await this.getMe()
     return { user, tokens: data }
+  },
+
+  // ----- GOOGLE DRIVE ---------------------------------------------------
+
+  /** Status koneksi Google Drive user yang sedang login. */
+  async getGoogleDriveStatus(): Promise<GoogleDriveStatus> {
+    const { data } = await api.get<GoogleDriveStatus>(
+      BACKEND_CONFIG.paths.google.status,
+    )
+    return data
+  },
+
+  /**
+   * Info endpoint authorize Google + health-check API key project.
+   */
+  async getGoogleAuthorizeInfo(): Promise<GoogleAuthorizeInfo> {
+    const { data } = await api.get<GoogleAuthorizeInfo>(
+      BACKEND_CONFIG.paths.google.authorize,
+    )
+    return data
+  },
+
+  /**
+   * Mulai alur OAuth Google Drive.
+   *
+   * Backend mengembalikan tiket sekali-pakai; browser lalu diarahkan ke
+   * halaman consent Google (top-level navigation, bukan XHR).
+   */
+  async connectGoogleDrive(): Promise<void> {
+    const { data } = await api.post<GoogleConnectTicket>(
+      BACKEND_CONFIG.paths.google.connectTicket,
+    )
+    const url = `${API_BASE_URL}${BACKEND_CONFIG.paths.google.connect}?ticket=${encodeURIComponent(data.ticket)}`
+    window.location.href = url
+  },
+
+  /** Putuskan akun Google Drive user. */
+  async disconnectGoogleDrive(): Promise<void> {
+    await api.delete(BACKEND_CONFIG.paths.google.disconnect)
+  },
+
+  /** Salin dokumen yang belum tersimpan ke Google Drive. */
+  async syncGoogleDrive(): Promise<GoogleSyncResult> {
+    const { data } = await api.post<GoogleSyncResult>(
+      BACKEND_CONFIG.paths.google.sync,
+      null,
+      { timeout: 300_000 },
+    )
+    return data
   },
 
   // ----- API KEYS ------------------------------------------------------
@@ -740,6 +857,27 @@ export const apiService = {
   /** Hapus override file — konfigurasi kembali ke nilai environment variable. */
   async resetSsoConfig(): Promise<SsoConfig> {
     const { data } = await api.delete<SsoConfig>(BACKEND_CONFIG.paths.admin.ssoConfig)
+    return data
+  },
+
+  /** Konfigurasi Google Drive efektif (env + override file JSON). */
+  async getGDriveConfig(): Promise<GDriveConfig> {
+    const { data } = await api.get<GDriveConfig>(BACKEND_CONFIG.paths.admin.gdriveConfig)
+    return data
+  },
+
+  /** Simpan override konfigurasi Google Drive. Field tidak dikirim tidak berubah. */
+  async updateGDriveConfig(payload: GDriveConfigUpdate): Promise<GDriveConfig> {
+    const { data } = await api.patch<GDriveConfig>(
+      BACKEND_CONFIG.paths.admin.gdriveConfig,
+      payload,
+    )
+    return data
+  },
+
+  /** Hapus override file — konfigurasi kembali ke nilai environment variable. */
+  async resetGDriveConfig(): Promise<GDriveConfig> {
+    const { data } = await api.delete<GDriveConfig>(BACKEND_CONFIG.paths.admin.gdriveConfig)
     return data
   },
 }

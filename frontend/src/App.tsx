@@ -26,6 +26,7 @@ import AdminUserDetailPage from "@/pages/admin/AdminUserDetailPage"
 import AdminApiKeysPage from "@/pages/admin/AdminApiKeysPage"
 import AdminModelsPage from "@/pages/admin/AdminModelsPage"
 import AdminSsoSettingsPage from "@/pages/admin/AdminSsoSettingsPage"
+import AdminGDriveSettingsPage from "@/pages/admin/AdminGDriveSettingsPage"
 import ActivatePage from "@/pages/ActivatePage"
 import ForgotPasswordPage from "@/pages/ForgotPasswordPage"
 import ResetPasswordPage from "@/pages/ResetPasswordPage"
@@ -91,6 +92,7 @@ export default function App() {
                     <Route path="/admin/api-keys" element={<AdminApiKeysPage />} />
                     <Route path="/admin/models" element={<AdminModelsPage />} />
                     <Route path="/admin/sso" element={<AdminSsoSettingsPage />} />
+                    <Route path="/admin/gdrive" element={<AdminGDriveSettingsPage />} />
                   </Route>
                 </Route>
               </Route>
